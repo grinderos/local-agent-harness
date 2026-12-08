@@ -36,6 +36,7 @@ public class ToolExecutor {
     }
 
     private String listDirectory(Map<String, Object> arguments) {
+        System.out.println("Called list_directory.");
         Object pathArgument = arguments == null ? null : arguments.get("path");
 
         if (!(pathArgument instanceof String pathValue) || pathValue.isBlank()) {

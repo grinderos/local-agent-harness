@@ -1,0 +1,124 @@
+package harness.agent;
+
+import harness.api.OllamaClient;
+import harness.model.ChatMessage;
+import harness.model.ChatRequest;
+import harness.model.FunctionCall;
+import harness.model.ToolCall;
+import harness.model.ToolDefinition;
+import harness.tools.ToolExecutor;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+public class Agent {
+
+    private final OllamaClient client;
+    private final ToolExecutor toolExecutor;
+    private final List<ToolDefinition> tools;
+    private final String model;
+    private final int maxIterations;
+
+    public Agent(
+            OllamaClient client,
+            ToolExecutor toolExecutor,
+            List<ToolDefinition> tools,
+            String model,
+            int maxIterations
+    ) {
+        this.client = Objects.requireNonNull(client);
+        this.toolExecutor = Objects.requireNonNull(toolExecutor);
+        this.tools = List.copyOf(tools);
+        this.model = Objects.requireNonNull(model);
+
+        if (maxIterations <= 0) {
+            throw new IllegalArgumentException("maxIterations must be greater than zero");
+        }
+
+        this.maxIterations = maxIterations;
+    }
+
+    /**
+     * Запускает агента для выполнения пользовательской задачи.
+     *
+     * @param userMessage пользовательская задача
+     * @return финальный ответ модели
+     */
+    public String run(String userMessage) throws IOException {
+
+        if (userMessage == null || userMessage.isBlank()) {
+            throw new IllegalArgumentException("User message must not be empty");
+        }
+        System.out.println("Request to agent:\n" + userMessage);
+        // Создаём историю текущего диалога.
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(ChatMessage.user(userMessage));
+
+        // Запускаем Agent Loop.
+        for (int iteration = 1; iteration <= maxIterations; iteration++) {
+
+            // Отправляем модели всю накопленную историю.
+            ChatRequest request = new ChatRequest(model, messages, false, tools);
+            ChatMessage assistantMessage = client.chat(request).message();
+
+            // Сохраняем ответ модели в истории.
+            messages.add(assistantMessage);
+
+            List<ToolCall> toolCalls = assistantMessage.toolCalls();
+
+            // Если модель не запросила инструменты,
+            // считаем её ответ финальным.
+            if (toolCalls == null || toolCalls.isEmpty()) {
+                return assistantMessage.content();
+            }
+
+            // Не выполняем новые инструменты, если лимит обращений
+            // к модели уже достигнут: результат некому обработать.
+            if (iteration == maxIterations) {
+                return "Agent stopped: maximum number of iterations reached before executing the requested tools.";
+            }
+
+            // Выполняем запрошенные инструменты.
+            for (ToolCall toolCall : toolCalls) {
+
+                String result = executeToolCall(toolCall);
+
+                // Добавляем результат исполнения в историю.
+                messages.add(ChatMessage.tool(toolCall.function().name(), result));
+            }
+        }
+
+        // Сюда выполнение дойти не должно.
+        throw new IllegalStateException("Agent finished unexpectedly");
+    }
+
+    /**
+     * Выполняет один запрошенный моделью инструмент.
+     */
+    private String executeToolCall(ToolCall toolCall) {
+
+        if (toolCall == null || toolCall.function() == null) {
+            throw new IllegalArgumentException("Invalid tool call received from LLM");
+        }
+
+        FunctionCall function = toolCall.function();
+
+        if (function.name() == null || function.name().isBlank()) {
+            throw new IllegalArgumentException("Tool name must not be empty");
+        }
+
+        try {
+            return toolExecutor.execute(toolCall);
+
+        } catch (RuntimeException e) {
+            // Ошибка исполнения инструмента становится его результатом.
+            String errorMessage = e.getMessage() != null
+                    ? e.getMessage()
+                    : e.getClass().getSimpleName();
+
+            return "Tool execution failed: " + errorMessage;
+        }
+    }
+}
