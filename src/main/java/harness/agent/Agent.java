@@ -5,38 +5,31 @@ import harness.model.ChatMessage;
 import harness.model.ChatRequest;
 import harness.model.FunctionCall;
 import harness.model.ToolCall;
-import harness.model.ToolDefinition;
-import harness.tools.ToolExecutor;
+import harness.tools.ToolRegistry;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * Управление циклом работы LLM
+ */
 public class Agent {
 
     private final OllamaClient client;
-    private final ToolExecutor toolExecutor;
-    private final List<ToolDefinition> tools;
+    private final ToolRegistry toolRegistry;
     private final String model;
     private final int maxIterations;
 
-    public Agent(
-            OllamaClient client,
-            ToolExecutor toolExecutor,
-            List<ToolDefinition> tools,
-            String model,
-            int maxIterations
-    ) {
+    public Agent(OllamaClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
         this.client = Objects.requireNonNull(client);
-        this.toolExecutor = Objects.requireNonNull(toolExecutor);
-        this.tools = List.copyOf(tools);
+        this.toolRegistry = Objects.requireNonNull(toolRegistry);
         this.model = Objects.requireNonNull(model);
 
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("maxIterations must be greater than zero");
         }
-
         this.maxIterations = maxIterations;
     }
 
@@ -51,16 +44,17 @@ public class Agent {
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
         }
-        System.out.println("Request to agent:\n" + userMessage);
+        System.out.printf("Call Agent: model=%s; tools:%s; max iterations=%s\n", model, toolRegistry.getDefinitions(), maxIterations);
+        System.out.println("Request to agent:\n'''\n" + userMessage + "\n'''");
         // Создаём историю текущего диалога.
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.user(userMessage));
 
         // Запускаем Agent Loop.
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
-
+            System.out.printf("%nAgent iteration: %d/%d%n", iteration, maxIterations);
             // Отправляем модели всю накопленную историю.
-            ChatRequest request = new ChatRequest(model, messages, false, tools);
+            ChatRequest request = new ChatRequest(model, messages, false, toolRegistry.getDefinitions());
             ChatMessage assistantMessage = client.chat(request).message();
 
             // Сохраняем ответ модели в истории.
@@ -110,7 +104,8 @@ public class Agent {
         }
 
         try {
-            return toolExecutor.execute(toolCall);
+            System.out.printf("Executing tool: id=%s, name=%s, arguments=%s%n\n", toolCall.id(), function.name(), function.arguments());
+            return toolRegistry.execute(toolCall);
 
         } catch (RuntimeException e) {
             // Ошибка исполнения инструмента становится его результатом.

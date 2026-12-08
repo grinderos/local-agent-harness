@@ -7,4 +7,12 @@ public record FunctionDefinition(
         String description,
         Map<String, Object> parameters
 ) {
+
+    @Override
+    public String toString() {
+        return "FunctionDefinition{" +
+               "description='" + description + '\'' +
+               ", name='" + name + '\'' +
+               '}';
+    }
 }

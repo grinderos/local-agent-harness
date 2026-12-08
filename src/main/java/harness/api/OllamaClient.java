@@ -12,6 +12,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+/**
+ * HTTP-взаимодействие с LLM
+ */
 public class OllamaClient {
 
     private static final URI CHAT_ENDPOINT = URI.create("http://localhost:11434/api/chat");
