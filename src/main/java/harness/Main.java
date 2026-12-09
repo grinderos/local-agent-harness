@@ -17,7 +17,7 @@ public class Main {
 
     private static final String MODEL = "qwen3.5:9b";
     private static final int MAX_AGENT_ITERATIONS = 20;
-    private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\local-agent-harness";
+    private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\order-service";
 
     public static void main(String[] args) {
         OllamaClient client = new OllamaClient();
