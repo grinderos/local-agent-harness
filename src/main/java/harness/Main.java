@@ -51,10 +51,8 @@ public class Main {
     private static String getRequestMessageForChat() {
         return String.format(
                 """
-                        Найди строку THIS_TEXT_DOES_NOT_EXIST_123
-                        исключительно в директории src/main/java/harness/agent.
-                        Используй search_in_files.
-                        Не вызывай другие инструменты.
+                        Посчитай количество файлов в корневой директории проекта и всех ее поддиректориях.
+                        Найди в тестах чтения файла тест с названием 'shouldReadUtf8File', расскажи, что он тестирует.
                         """, getParams());
     }
 
