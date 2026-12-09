@@ -26,11 +26,8 @@ public class ReadFileTool implements AgentTool {
                     "function",
                     new FunctionDefinition(
                             "read_file",
-                            """
-                            Read the UTF-8 text content of a file inside the workspace.
-                            Maximum file size: 128 KB.
-                            Do not use for binary files.
-                            """,
+                            "Read the UTF-8 text content of a file inside the workspace. " +
+                            "Maximum file size: 128 KB. Do not use for binary files.",
                             Map.of(
                                     "type", "object",
                                     "properties", Map.of(

@@ -55,4 +55,8 @@ public class WorkspacePathResolver {
             throw new UncheckedIOException("Cannot resolve path: " + requestedPath, e);
         }
     }
+
+    public Path getWorkspaceRoot() {
+        return workspaceRoot;
+    }
 }

@@ -4,6 +4,7 @@ import harness.agent.Agent;
 import harness.api.OllamaClient;
 import harness.tools.ListDirectoryTool;
 import harness.tools.ReadFileTool;
+import harness.tools.SearchFilesTool;
 import harness.tools.ToolRegistry;
 import harness.workspace.WorkspacePathResolver;
 
@@ -15,18 +16,19 @@ public class Main {
 
     private static final String MODEL = "qwen3.5:9b";
     private static final int MAX_AGENT_ITERATIONS = 20;
-    private static final String PROJECT_PATH_DIRECTORY = "F:\\AiProjects\\java\\local-agent-harness";
+    private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\local-agent-harness";
 
     public static void main(String[] args) {
         OllamaClient client = new OllamaClient();
         // Корневая директория, доступная агенту.
-        WorkspacePathResolver pathResolver = new WorkspacePathResolver(Path.of(PROJECT_PATH_DIRECTORY));
+        WorkspacePathResolver pathResolver = new WorkspacePathResolver(Path.of(WORKSPACE_ROOT));
 
         // Регистрируем инструменты.
         ToolRegistry toolRegistry = new ToolRegistry(
                 List.of(
                         new ListDirectoryTool(pathResolver),
-                        new ReadFileTool(pathResolver)
+                        new ReadFileTool(pathResolver),
+                        new SearchFilesTool(pathResolver)
                 )
         );
 
@@ -46,18 +48,14 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return String.format(
-            """
-            Найди файл Nvidia.png  директории F:\\Program Files.
-
-            Используй read_file для чтения содержимого файла.
-            Не изменяй файлы проекта.
-            """, getParams());
+                """
+                        Найди Agent.java в директории src.
+                        После нахождения прочитай файл и объясни его назначение.
+                        """, getParams());
     }
 
     private static Object[] getParams() {
-        List<Object> list = List.of(
-                PROJECT_PATH_DIRECTORY
-        );
+        List<Object> list = List.of(WORKSPACE_ROOT);
         return list.toArray();
     }
 }
