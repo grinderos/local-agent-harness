@@ -107,4 +107,82 @@ class WorkspacePathResolverTest {
         // Assert
         assertEquals(workspace.toRealPath(), result);
     }
+
+    @Test
+    void shouldResolveNewRelativeFilePathInsideWorkspace() throws IOException {
+        // Arrange
+        Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
+        Files.createDirectory(workspace.resolve("src"));
+
+        WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
+
+        // Act
+        Path result = resolver.resolveForCreation("src/NewClass.java");
+
+        // Assert
+        assertEquals(workspace.resolve("src/NewClass.java"), result);
+    }
+
+    @Test
+    void shouldResolveNewAbsoluteFilePathInsideWorkspace() throws IOException {
+        // Arrange
+        Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
+        WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
+
+        Path expected = workspace.resolve("NewClass.java");
+
+        // Act
+        Path result = resolver.resolveForCreation(expected.toString());
+
+        // Assert
+        assertEquals(expected, result);
+    }
+
+    @Test
+    void shouldRejectNewFilePathOutsideWorkspace() throws IOException {
+        // Arrange
+        Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
+        Path outside = tempDir.resolve("outside/NewClass.java");
+
+        WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
+
+        // Act & Assert
+        assertThrows(
+                SecurityException.class,
+                () -> resolver.resolveForCreation(outside.toString())
+        );
+    }
+
+    @Test
+    void shouldRejectNewFileWhenParentDirectoryDoesNotExist() throws IOException {
+        // Arrange
+        Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
+
+        WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
+
+        // Act & Assert
+        assertThrows(
+                UncheckedIOException.class,
+                () -> resolver.resolveForCreation("missing/NewClass.java")
+        );
+    }
+
+    @Test
+    void shouldRejectNullOrBlankPathForCreation() throws IOException {
+        // Arrange
+        Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
+
+        WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> resolver.resolveForCreation(null)
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> resolver.resolveForCreation(" ")
+        );
+    }
 }
