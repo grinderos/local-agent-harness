@@ -193,7 +193,6 @@ public class ApplyPatchTool implements AgentTool {
     /**
      * Записывает результат во временный файл в той же директории,
      * а затем заменяет исходный файл.
-     *
      * По возможности используется атомарное перемещение.
      */
     private void writeAtomically(Path file, byte[] content, String requestedPath) {

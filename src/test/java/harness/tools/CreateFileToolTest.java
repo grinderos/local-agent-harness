@@ -100,7 +100,7 @@ class CreateFileToolTest {
     }
 
     @Test
-    void shouldRejectPathOutsideWorkspace() throws IOException {
+    void shouldRejectPathOutsideWorkspace() {
         // Arrange
         Path outsideFile = tempDir.resolve("outside.txt");
 
