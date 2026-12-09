@@ -3,7 +3,11 @@ package harness;
 import harness.agent.Agent;
 import harness.api.OllamaClient;
 import harness.tools.ListDirectoryTool;
+import harness.tools.ReadFileTool;
+import harness.tools.SearchFilesTool;
+import harness.tools.SearchInFilesTool;
 import harness.tools.ToolRegistry;
+import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -12,14 +16,23 @@ import java.util.List;
 public class Main {
 
     private static final String MODEL = "qwen3.5:9b";
-
     private static final int MAX_AGENT_ITERATIONS = 20;
+    private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\local-agent-harness";
 
     public static void main(String[] args) {
         OllamaClient client = new OllamaClient();
-        ToolRegistry toolRegistry = new ToolRegistry(List.of(
-                        new ListDirectoryTool(Path.of("F:\\AiProjects"))
-                ));
+        // Корневая директория, доступная агенту.
+        WorkspacePathResolver pathResolver = new WorkspacePathResolver(Path.of(WORKSPACE_ROOT));
+
+        // Регистрируем инструменты.
+        ToolRegistry toolRegistry = new ToolRegistry(
+                List.of(
+                        new ListDirectoryTool(pathResolver),
+                        new ReadFileTool(pathResolver),
+                        new SearchFilesTool(pathResolver),
+                        new SearchInFilesTool(pathResolver)
+                )
+        );
 
         Agent agent = new Agent(client, toolRegistry, MODEL, MAX_AGENT_ITERATIONS);
 
@@ -36,12 +49,15 @@ public class Main {
     }
 
     private static String getRequestMessageForChat() {
-        return """
-                Посмотри содержимое директории F:\\AiProjects\\java\\local-agent-harness\\src
-                с помощью инструмента list_directory.
-                После получения результата расскажи, что в ней находится.
-                Если там есть еще папки, провались в них и посмотри список файлов.
-                Подсчитай, сколько всего файлов лежит в указанной директории и её поддиректориях.
-                """;
+        return String.format(
+                """
+                        Посчитай количество файлов в корневой директории проекта и всех ее поддиректориях.
+                        Найди в тестах чтения файла тест с названием 'shouldReadUtf8File', расскажи, что он тестирует.
+                        """, getParams());
+    }
+
+    private static Object[] getParams() {
+        List<Object> list = List.of(WORKSPACE_ROOT);
+        return list.toArray();
     }
 }

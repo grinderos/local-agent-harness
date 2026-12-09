@@ -2,11 +2,12 @@ package harness.tools;
 
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
+import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
@@ -14,9 +15,6 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * Инструмент чтения директории
- */
 public class ListDirectoryTool implements AgentTool {
 
     private static final ToolDefinition DEFINITION =
@@ -31,8 +29,7 @@ public class ListDirectoryTool implements AgentTool {
                                     "properties", Map.of(
                                             "path", Map.of(
                                                     "type", "string",
-                                                    "description",
-                                                    "Absolute directory path"
+                                                    "description", "Directory path"
                                             )
                                     ),
                                     "required", List.of("path")
@@ -40,12 +37,10 @@ public class ListDirectoryTool implements AgentTool {
                     )
             );
 
-    private final Path allowedRoot;
+    private final WorkspacePathResolver pathResolver;
 
-    public ListDirectoryTool(Path allowedRoot) {
-        this.allowedRoot = allowedRoot
-                .toAbsolutePath()
-                .normalize();
+    public ListDirectoryTool(WorkspacePathResolver pathResolver) {
+        this.pathResolver = pathResolver;
     }
 
     @Override
@@ -55,47 +50,51 @@ public class ListDirectoryTool implements AgentTool {
 
     @Override
     public String execute(Map<String, Object> arguments) {
+
         Object pathArgument = arguments == null
                 ? null
                 : arguments.get("path");
 
-        if (!(pathArgument instanceof String pathValue) || pathValue.isBlank()) {
+        if (!(pathArgument instanceof String pathValue)
+            || pathValue.isBlank()) {
             throw new IllegalArgumentException("Tool argument 'path' must be a non-empty string");
         }
 
-        try {
-            Path root = allowedRoot.toRealPath();
-            Path directory = Path.of(pathValue).toRealPath();
+        Path directory = pathResolver.resolveExisting(pathValue);
 
-            // Проверяем, что запрошенный путь находится
-            // внутри разрешённой рабочей директории.
-            if (!directory.startsWith(root)) {
-                throw new SecurityException("Access outside workspace is not allowed");
-            }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Path is not a directory: " + pathValue);
+        }
 
-            if (!Files.isDirectory(directory)) {
-                throw new IllegalArgumentException("Path is not a directory: " + pathValue);
-            }
+        try (Stream<Path> entries = Files.list(directory)) {
 
-            try (Stream<Path> entries = Files.list(directory)) {
-                String result = entries
-                        .sorted(Comparator.comparing(
-                                path -> path.getFileName().toString(),
-                                String.CASE_INSENSITIVE_ORDER
-                        ))
-                        .map(path -> {
-                            String type = Files.isDirectory(path) ? "[DIR] " : "[FILE] ";
-                            return type + path.getFileName();
-                        })
-                        .collect(Collectors.joining(System.lineSeparator()));
+            String result = entries
+                    .sorted(Comparator.comparing(
+                            path -> path.getFileName().toString(),
+                            String.CASE_INSENSITIVE_ORDER
+                    ))
+                    .map(this::formatEntry)
+                    .collect(Collectors.joining(System.lineSeparator()));
 
-                return result.isEmpty() ? "(Directory is empty)" : result;
-            }
+            return result.isEmpty()
+                    ? "(Directory is empty)"
+                    : result;
 
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to list directory: " + pathValue, e);
-        } catch (InvalidPathException e) {
-            throw new IllegalArgumentException("Invalid directory path: " + pathValue, e);
         }
+    }
+
+    private String formatEntry(Path path) {
+
+        if (Files.isSymbolicLink(path)) {
+            return "[LINK] " + path.getFileName();
+        }
+
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            return "[DIR] " + path.getFileName();
+        }
+
+        return "[FILE] " + path.getFileName();
     }
 }

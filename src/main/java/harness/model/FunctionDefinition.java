@@ -11,8 +11,8 @@ public record FunctionDefinition(
     @Override
     public String toString() {
         return "FunctionDefinition{" +
-               "description='" + description + '\'' +
-               ", name='" + name + '\'' +
+               "name='" + name + '\'' +
+               ", description='" + description + '\'' +
                '}';
     }
 }
