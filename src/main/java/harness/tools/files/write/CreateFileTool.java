@@ -1,21 +1,23 @@
 
-package harness.tools;
+package harness.tools.files.write;
 
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
+import harness.tools.AgentTool;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 
-public class WriteFileTool implements AgentTool {
+public class CreateFileTool implements AgentTool {
 
     private static final int MAX_CONTENT_SIZE_BYTES = 1024 * 1024;
 
@@ -23,20 +25,21 @@ public class WriteFileTool implements AgentTool {
             new ToolDefinition(
                     "function",
                     new FunctionDefinition(
-                            "write_file",
-                            "Replace the entire content of an existing UTF-8 text file " +
-                            "inside the workspace. Does not create new files. " +
+                            "create_file",
+                            "Create a new UTF-8 text file inside the workspace. " +
+                            "Does not overwrite existing files. " +
+                            "Parent directory must already exist. " +
                             "Maximum content size: 1 MB.",
                             Map.of(
                                     "type", "object",
                                     "properties", Map.of(
                                             "path", Map.of(
                                                     "type", "string",
-                                                    "description", "Path of the existing file"
+                                                    "description", "Path of the new file"
                                             ),
                                             "content", Map.of(
                                                     "type", "string",
-                                                    "description", "New complete file content"
+                                                    "description", "Content of the new file"
                                             )
                                     ),
                                     "required", List.of("path", "content")
@@ -46,7 +49,7 @@ public class WriteFileTool implements AgentTool {
 
     private final WorkspacePathResolver pathResolver;
 
-    public WriteFileTool(WorkspacePathResolver pathResolver) {
+    public CreateFileTool(WorkspacePathResolver pathResolver) {
         this.pathResolver = pathResolver;
     }
 
@@ -63,28 +66,30 @@ public class WriteFileTool implements AgentTool {
 
         byte[] contentBytes = validateAndEncodeContent(content);
 
-        // Для перезаписи файл уже должен существовать.
-        Path file = pathResolver.resolveExisting(requestedPath);
+        Path file = pathResolver.resolveForCreation(requestedPath);
 
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException("Path is not a regular file: " + requestedPath);
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("File already exists: " + requestedPath);
         }
 
         try {
-            // WRITE + TRUNCATE_EXISTING полностью заменяют содержимое файла.
-            // CREATE не указываем, поэтому отсутствующий файл не будет создан.
+            // CREATE_NEW гарантирует, что существующий файл не будет перезаписан.
             Files.write(
                     file,
                     contentBytes,
-                    StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING,
-                    LinkOption.NOFOLLOW_LINKS
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE
             );
 
-            return "File overwritten successfully: " + getRelativePath(file);
+            return "File created successfully: " + getRelativePath(file);
+
+        } catch (FileAlreadyExistsException e) {
+            // Защита от ситуации, когда файл появился между проверкой и записью.
+            throw new IllegalArgumentException("File already exists: " + requestedPath, e);
 
         } catch (IOException e) {
-            throw new UncheckedIOException("Failed to write file: " + requestedPath, e);
+            throw new UncheckedIOException("Failed to create file: " + requestedPath, e
+            );
         }
     }
 
@@ -94,6 +99,7 @@ public class WriteFileTool implements AgentTool {
         if (!(value instanceof String stringValue) || stringValue.isBlank()) {
             throw new IllegalArgumentException("Tool argument '" + name + "' must be a non-empty string");
         }
+
         return stringValue;
     }
 
@@ -104,6 +110,7 @@ public class WriteFileTool implements AgentTool {
             throw new IllegalArgumentException("Tool argument 'content' must be a string");
         }
 
+        // Пустое содержимое разрешено: можно создать пустой файл.
         return content;
     }
 

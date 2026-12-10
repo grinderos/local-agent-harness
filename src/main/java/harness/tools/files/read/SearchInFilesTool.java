@@ -1,7 +1,8 @@
-package harness.tools;
+package harness.tools.files.read;
 
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
+import harness.tools.AgentTool;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.BufferedReader;

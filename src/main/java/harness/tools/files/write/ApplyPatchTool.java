@@ -1,8 +1,9 @@
 
-package harness.tools;
+package harness.tools.files.write;
 
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
+import harness.tools.AgentTool;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
