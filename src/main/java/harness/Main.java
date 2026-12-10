@@ -4,7 +4,9 @@ import harness.agent.Agent;
 import harness.api.ChatClient;
 import harness.api.OllamaClient;
 import harness.api.PolyStrataClient;
+import harness.execution.ProcessCommandExecutor;
 import harness.tools.ToolRegistry;
+import harness.tools.building.MavenTool;
 import harness.tools.files.read.ListDirectoryTool;
 import harness.tools.files.read.ReadFileTool;
 import harness.tools.files.read.SearchFilesTool;
@@ -27,7 +29,7 @@ public class Main {
     private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\order-service";
     private static final Map<String, ChatClient> CLIENTS = Map.of(
             "ollama", new OllamaClient(),
-            "polystrata", new PolyStrataClient(PolyStrataClient.CHAT_ENDPOINT, null));
+            "polystrata", new PolyStrataClient());
 
 
     public static void main(String[] args) {
@@ -56,7 +58,10 @@ public class Main {
                         new ApplyPatchTool(pathResolver),
 
                         // Удаление с подтверждением пользователя
-                        new DeleteFileTool(pathResolver, deletionApproval)
+                        new DeleteFileTool(pathResolver, deletionApproval),
+
+                        // Сборка и проверка проекта
+                        new MavenTool(pathResolver, new ProcessCommandExecutor())
                 )
         );
 
@@ -103,11 +108,10 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return """
-                Найди pom.xml в корне проекта.
-                Прочитай файл и сообщи:
-                1. artifactId;
-                2. значение maven.compiler.release.
-                Используй инструменты исследования проекта.
+                Запусти Maven goal compile для текущего проекта.
+                Используй инструмент maven.
+                Не изменяй исходные файлы.
+                После выполнения сообщи результат сборки.
                 """;
     }
 }
