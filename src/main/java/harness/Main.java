@@ -2,15 +2,15 @@ package harness;
 
 import harness.agent.Agent;
 import harness.api.OllamaClient;
-import harness.tools.ApplyPatchTool;
-import harness.tools.CreateFileTool;
-import harness.tools.DeleteFileTool;
-import harness.tools.ListDirectoryTool;
-import harness.tools.ReadFileTool;
-import harness.tools.SearchFilesTool;
-import harness.tools.SearchInFilesTool;
+import harness.tools.files.write.ApplyPatchTool;
+import harness.tools.files.write.CreateFileTool;
+import harness.tools.files.write.DeleteFileTool;
+import harness.tools.files.read.ListDirectoryTool;
+import harness.tools.files.read.ReadFileTool;
+import harness.tools.files.read.SearchFilesTool;
+import harness.tools.files.read.SearchInFilesTool;
 import harness.tools.ToolRegistry;
-import harness.tools.WriteFileTool;
+import harness.tools.files.write.WriteFileTool;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
@@ -20,7 +20,7 @@ import java.util.Scanner;
 
 public class Main {
 
-    private static final String MODEL = "qwen3.5:9b";
+    private static final String MODEL = "qwen4-35b-a3b-ud-iq4_xs";
     private static final int MAX_AGENT_ITERATIONS = 50;
     private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\order-service";
 
@@ -98,10 +98,7 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return """
-                Найди в проекте  store.order.service.business.impl.PaymentServiceImpl. Напиши на его метод createPaymentEvent unit тест.
-                Перед написанием изучи контракт и все зависимые объекты (аргументы, возвращаемые значения).
-                Для тестирования используй junit и Mockito.
-                Достаточно 1 позитивного кейса.
+                Привет. Кто ты?
                 """;
     }
 }

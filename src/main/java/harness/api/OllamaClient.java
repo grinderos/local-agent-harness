@@ -59,10 +59,7 @@ public class OllamaClient {
         // 4. Проверяем HTTP-статус
         if (httpResponse.statusCode() < 200
             || httpResponse.statusCode() >= 300) {
-            throw new IOException(
-                    "Ollama returned HTTP " + httpResponse.statusCode()
-                    + ": " + httpResponse.body()
-            );
+            throw new IOException("Ollama returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
         }
 
         // 5. Превращаем JSON в Java-объект

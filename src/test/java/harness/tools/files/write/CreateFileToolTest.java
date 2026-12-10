@@ -1,5 +1,5 @@
 
-package harness.tools;
+package harness.tools.files.write;
 
 import harness.workspace.WorkspacePathResolver;
 import org.junit.jupiter.api.BeforeEach;
