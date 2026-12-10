@@ -1,6 +1,6 @@
 package harness.agent;
 
-import harness.api.OllamaClient;
+import harness.api.ChatClient;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
 import harness.model.FunctionCall;
@@ -17,12 +17,12 @@ import java.util.Objects;
  */
 public class Agent {
 
-    private final OllamaClient client;
+    private final ChatClient client;
     private final ToolRegistry toolRegistry;
     private final String model;
     private final int maxIterations;
 
-    public Agent(OllamaClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
+    public Agent(ChatClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
         this.client = Objects.requireNonNull(client);
         this.toolRegistry = Objects.requireNonNull(toolRegistry);
         this.model = Objects.requireNonNull(model);
@@ -80,7 +80,7 @@ public class Agent {
                 String result = executeToolCall(toolCall);
 
                 // Добавляем результат исполнения в историю.
-                messages.add(ChatMessage.tool(toolCall.function().name(), result));
+                messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), result));
             }
         }
 

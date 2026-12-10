@@ -15,9 +15,10 @@ import java.time.Duration;
 /**
  * HTTP-взаимодействие с LLM
  */
-public class OllamaClient {
+public class OllamaClient implements ChatClient {
 
     private static final URI CHAT_ENDPOINT = URI.create("http://localhost:11434/api/chat");
+    private static final String MODEL = "qwen3.5:9b";
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -30,6 +31,12 @@ public class OllamaClient {
         this.objectMapper = new ObjectMapper();
     }
 
+    @Override
+    public String model() {
+        return MODEL;
+    }
+
+    @Override
     public ChatResponse chat(ChatRequest request) throws IOException {
 
         // 1. Превращаем Java-объект в JSON

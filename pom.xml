@@ -7,7 +7,7 @@
 
     <groupId>harness</groupId>
     <artifactId>local-agent-harness</artifactId>
-    <version>1.1</version>
+    <version>1.2</version>
 
     <name>local-agent-harness</name>
     <description>Local AI Agent Harness implemented in Java</description>
