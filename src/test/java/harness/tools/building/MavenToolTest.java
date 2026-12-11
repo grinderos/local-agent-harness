@@ -1,5 +1,6 @@
 package harness.tools.building;
 
+import harness.common.StubCommandExecutor;
 import harness.execution.CommandExecutor;
 import harness.workspace.WorkspacePathResolver;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,23 +26,20 @@ class MavenToolTest {
 
     @BeforeEach
     void setUp() {
-        WorkspacePathResolver pathResolver =
-                new WorkspacePathResolver(tempDir);
-
-        commandExecutor = new StubCommandExecutor();
-
+        WorkspacePathResolver pathResolver = new WorkspacePathResolver(tempDir);
+        commandExecutor = new StubCommandExecutor("BUILD SUCCESS");
         tool = new MavenTool(pathResolver, commandExecutor);
     }
 
     @Test
     void shouldRunCompileAndReturnSuccess() {
         // Arrange
-        commandExecutor.result = new CommandExecutor.Result(
+        commandExecutor.setResult(new CommandExecutor.Result(
                 0,
                 "[INFO] BUILD SUCCESS",
                 false,
                 false
-        );
+        ));
 
         // Act
         String result = tool.execute(Map.of("goal", "compile"));
@@ -49,11 +47,11 @@ class MavenToolTest {
         // Assert
         assertTrue(result.contains("BUILD SUCCESS"));
         assertTrue(result.contains("[INFO] BUILD SUCCESS"));
-        assertTrue(String.join(" ", commandExecutor.command).contains("compile"));
+        assertTrue(String.join(" ", commandExecutor.getCommand()).contains("compile"));
 
-        assertEquals(tempDir, commandExecutor.workingDirectory);
-        assertEquals(Duration.ofSeconds(300), commandExecutor.timeout);
-        assertEquals(1, commandExecutor.calls);
+        assertEquals(tempDir, commandExecutor.getWorkingDirectory());
+        assertEquals(Duration.ofSeconds(300), commandExecutor.getTimeout());
+        assertEquals(1, commandExecutor.getCalls());
     }
 
     @Test
@@ -62,12 +60,12 @@ class MavenToolTest {
         String testClass =
                 "store.order.service.business.PaymentServiceImplTest";
 
-        commandExecutor.result = new CommandExecutor.Result(
+        commandExecutor.setResult(new CommandExecutor.Result(
                 0,
                 "Tests run: 1, Failures: 0",
                 false,
                 false
-        );
+        ));
 
         // Act
         String result = tool.execute(Map.of(
@@ -79,24 +77,24 @@ class MavenToolTest {
         assertTrue(result.contains("BUILD SUCCESS"));
 
         assertTrue(
-                String.join(" ", commandExecutor.command)
+                String.join(" ", commandExecutor.getCommand())
                         .contains("-Dtest=" + testClass)
         );
 
         assertTrue(
-                String.join(" ", commandExecutor.command).contains("test")
+                String.join(" ", commandExecutor.getCommand()).contains("test")
         );
     }
 
     @Test
     void shouldRunCleanBeforeSelectedGoal() {
         // Arrange
-        commandExecutor.result = new CommandExecutor.Result(
+        commandExecutor.setResult(new CommandExecutor.Result(
                 0,
                 "BUILD SUCCESS",
                 false,
                 false
-        );
+        ));
 
         // Act
         tool.execute(Map.of(
@@ -105,7 +103,7 @@ class MavenToolTest {
         ));
 
         // Assert
-        String command = String.join(" ", commandExecutor.command);
+        String command = String.join(" ", commandExecutor.getCommand());
 
         assertTrue(command.contains("clean test"));
     }
@@ -113,12 +111,12 @@ class MavenToolTest {
     @Test
     void shouldReturnFailureOutputWhenMavenFails() {
         // Arrange
-        commandExecutor.result = new CommandExecutor.Result(
+        commandExecutor.setResult(new CommandExecutor.Result(
                 1,
                 "[ERROR] Compilation failure",
                 false,
                 false
-        );
+        ));
 
         // Act
         String result = tool.execute(Map.of("goal", "compile"));
@@ -132,12 +130,12 @@ class MavenToolTest {
     @Test
     void shouldReportTimeout() {
         // Arrange
-        commandExecutor.result = new CommandExecutor.Result(
+        commandExecutor.setResult(new CommandExecutor.Result(
                 -1,
                 "Build started...",
                 true,
                 false
-        );
+        ));
 
         // Act
         String result = tool.execute(Map.of(
@@ -158,7 +156,7 @@ class MavenToolTest {
                 () -> tool.execute(Map.of("goal", "exec:java"))
         );
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -172,7 +170,7 @@ class MavenToolTest {
                 ))
         );
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -186,7 +184,7 @@ class MavenToolTest {
                 ))
         );
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -205,7 +203,7 @@ class MavenToolTest {
             );
         }
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -219,7 +217,7 @@ class MavenToolTest {
                 ))
         );
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -233,7 +231,7 @@ class MavenToolTest {
                 ))
         );
 
-        assertEquals(0, commandExecutor.calls);
+        assertEquals(0, commandExecutor.getCalls());
     }
 
     @Test
@@ -244,29 +242,6 @@ class MavenToolTest {
                 () -> tool.execute(null)
         );
 
-        assertEquals(0, commandExecutor.calls);
-    }
-
-    /**
-     * Заглушка для изоляции MavenTool от реального Maven.
-     */
-    private static class StubCommandExecutor implements CommandExecutor {
-
-        private List<String> command;
-        private Path workingDirectory;
-        private Duration timeout;
-        private int calls;
-
-        private CommandExecutor.Result result = new CommandExecutor.Result(0, "BUILD SUCCESS", false, false);
-
-        @Override
-        public CommandExecutor.Result execute(List<String> command, Path workingDirectory, Duration timeout) {
-            this.command = List.copyOf(command);
-            this.workingDirectory = workingDirectory;
-            this.timeout = timeout;
-            this.calls++;
-
-            return result;
-        }
+        assertEquals(0, commandExecutor.getCalls());
     }
 }
