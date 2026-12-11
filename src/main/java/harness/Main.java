@@ -4,6 +4,7 @@ import harness.agent.Agent;
 import harness.api.ChatClient;
 import harness.api.OllamaClient;
 import harness.api.PolyStrataClient;
+import harness.execution.CommandExecutor;
 import harness.execution.ProcessCommandExecutor;
 import harness.tools.ToolRegistry;
 import harness.tools.building.MavenTool;
@@ -15,6 +16,7 @@ import harness.tools.files.write.ApplyPatchTool;
 import harness.tools.files.write.CreateFileTool;
 import harness.tools.files.write.DeleteFileTool;
 import harness.tools.files.write.WriteFileTool;
+import harness.tools.git.GitDiffTool;
 import harness.tools.git.GitStatusTool;
 import harness.workspace.WorkspacePathResolver;
 
@@ -37,7 +39,7 @@ public class Main {
         ChatClient client = CLIENTS.get("polystrata");
 
         WorkspacePathResolver pathResolver = new WorkspacePathResolver(Path.of(WORKSPACE_ROOT));
-
+        CommandExecutor commandExecutor = new ProcessCommandExecutor();
         // Подтверждение удаления выполняется человеком через консоль.
         Scanner scanner = new Scanner(System.in);
 
@@ -62,17 +64,13 @@ public class Main {
                         new DeleteFileTool(pathResolver, deletionApproval),
 
                         // Сборка и проверка проекта
-                        new MavenTool(pathResolver, new ProcessCommandExecutor()),
-                        new GitStatusTool(pathResolver, new ProcessCommandExecutor())
+                        new MavenTool(pathResolver, commandExecutor),
+                        new GitStatusTool(pathResolver, commandExecutor),
+                        new GitDiffTool(pathResolver, commandExecutor)
                 )
         );
 
-        Agent agent = new Agent(
-                client,
-                toolRegistry,
-                client.model(),
-                MAX_AGENT_ITERATIONS
-        );
+        Agent agent = new Agent(client, toolRegistry, client.model(), MAX_AGENT_ITERATIONS);
 
         try {
             String response = agent.run(getRequestMessageForChat());
@@ -110,14 +108,20 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return """
-                Запусти Maven goal compile в корне проекта.
-                Используй инструмент maven.
-                Ничего не изменяй в файлах проекта.
-    
-                После выполнения сообщи:
-                1. Какую команду ты запустил.
-                2. Успешно ли завершилась сборка.
-                3. Какие ошибки компиляции возникли, если они есть.
+                Проверь текущее состояние Git-репозитория.
+                Используй инструменты:
+                1. git_status — получить текущую ветку и список изменений.
+                2. git_diff — изучить staged и unstaged изменения.
+                Ничего не изменяй в проекте.
+                Не выполняй git add, commit, checkout или reset.
+                Подготовь отчёт:
+                1. Текущая ветка.
+                2. Какие файлы изменены, добавлены или удалены.
+                3. Какие изменения находятся в staged.
+                4. Какие изменения находятся в unstaged.
+                5. Есть ли untracked-файлы.
+                Не делай выводов о содержимом untracked-файлов:
+                git diff их не показывает.
                 """;
     }
 }
