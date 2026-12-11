@@ -15,6 +15,7 @@ import harness.tools.files.write.ApplyPatchTool;
 import harness.tools.files.write.CreateFileTool;
 import harness.tools.files.write.DeleteFileTool;
 import harness.tools.files.write.WriteFileTool;
+import harness.tools.git.GitStatusTool;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
@@ -61,7 +62,8 @@ public class Main {
                         new DeleteFileTool(pathResolver, deletionApproval),
 
                         // Сборка и проверка проекта
-                        new MavenTool(pathResolver, new ProcessCommandExecutor())
+                        new MavenTool(pathResolver, new ProcessCommandExecutor()),
+                        new GitStatusTool(pathResolver, new ProcessCommandExecutor())
                 )
         );
 
@@ -108,10 +110,14 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return """
-                Запусти Maven goal compile для текущего проекта.
+                Запусти Maven goal compile в корне проекта.
                 Используй инструмент maven.
-                Не изменяй исходные файлы.
-                После выполнения сообщи результат сборки.
+                Ничего не изменяй в файлах проекта.
+    
+                После выполнения сообщи:
+                1. Какую команду ты запустил.
+                2. Успешно ли завершилась сборка.
+                3. Какие ошибки компиляции возникли, если они есть.
                 """;
     }
 }
