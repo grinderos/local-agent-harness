@@ -1,0 +1,181 @@
+package harness.agent.planning;
+
+import harness.api.ChatClient;
+import harness.model.ChatMessage;
+import harness.model.ChatRequest;
+import harness.model.ChatResponse;
+import harness.model.FunctionCall;
+import harness.model.FunctionDefinition;
+import harness.model.ToolCall;
+import harness.model.ToolDefinition;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+public class TaskPlanner {
+
+    private static final String PLAN_TOOL_NAME = "submit_plan";
+
+    private static final String SYSTEM_PROMPT = """
+            You are a task planning component of a Java AI Coding Agent.
+            Analyze the user's task and create an ordered implementation plan.
+            Planning rules:
+            1. Break the task into clear, actionable steps.
+            2. Put project inspection before implementation.
+            3. Include testing or verification when appropriate.
+            4. Keep steps concise and avoid unnecessary details.
+            5. Do not execute the task.
+            6. Do not invent project structure or existing implementation details.
+            7. Create between 1 and 8 steps.
+            You must submit the plan using the submit_plan tool.
+            Call this tool exactly once.
+            Do not return the plan as plain text.
+            """;
+
+    private static final ToolDefinition PLAN_TOOL =
+            new ToolDefinition(
+                    "function",
+                    new FunctionDefinition(
+                            PLAN_TOOL_NAME,
+                            "Submit an ordered implementation plan for the user's task.",
+                            Map.of(
+                                    "type", "object",
+                                    "properties", Map.of(
+                                            "steps", Map.of(
+                                                    "type", "array",
+                                                    "minItems", 1,
+                                                    "maxItems", AgentPlan.MAX_STEPS,
+                                                    "items", Map.of(
+                                                            "type", "object",
+                                                            "properties", Map.of(
+                                                                    "id", Map.of(
+                                                                            "type", "integer",
+                                                                            "minimum", 1
+                                                                    ),
+                                                                    "description", Map.of(
+                                                                            "type", "string",
+                                                                            "minLength", 1,
+                                                                            "maxLength", 500
+                                                                    )
+                                                            ),
+                                                            "required", List.of("id", "description"),
+                                                            "additionalProperties", false
+                                                    )
+                                            )
+                                    ),
+                                    "required", List.of("steps"),
+                                    "additionalProperties", false
+                            )
+                    )
+            );
+
+    private final ChatClient client;
+    private final String model;
+
+    public TaskPlanner(ChatClient client, String model) {
+        this.client = Objects.requireNonNull(client);
+        this.model = Objects.requireNonNull(model);
+    }
+
+    /**
+     * Создаёт план задачи через отдельный запрос к модели.
+     * На этой фазе модель получает только инструмент submit_plan.
+     */
+    public AgentPlan createPlan(String userMessage) throws IOException {
+
+        if (userMessage == null || userMessage.isBlank()) {
+            throw new IllegalArgumentException("User message must not be empty");
+        }
+
+        List<ChatMessage> messages = List.of(
+                new ChatMessage("system", SYSTEM_PROMPT, null, null, null, null),
+                ChatMessage.user(userMessage)
+        );
+        ChatRequest request = new ChatRequest(model, messages, false, List.of(PLAN_TOOL));
+        System.out.println("Request for Plan:\n'''\n" + request + "\n'''");
+        ChatResponse response = client.chat(request);
+
+        if (response == null || response.message() == null) {
+            throw new IOException("Planner returned an empty response");
+        }
+
+        List<ToolCall> toolCalls = response.message().toolCalls();
+
+        if (toolCalls == null || toolCalls.size() != 1) {
+            throw new IOException("Planner must return exactly one submit_plan tool call");
+        }
+
+        ToolCall toolCall = toolCalls.getFirst();
+
+        if (toolCall == null || toolCall.function() == null) {
+            throw new IOException("Planner returned an invalid tool call");
+        }
+
+        FunctionCall function = toolCall.function();
+
+        if (!PLAN_TOOL_NAME.equals(function.name())) {
+            throw new IOException("Planner returned unexpected tool: " + function.name());
+        }
+
+        return parsePlan(function.arguments());
+    }
+
+    private AgentPlan parsePlan(Map<String, Object> arguments) throws IOException {
+
+        Object rawSteps = arguments == null ? null : arguments.get("steps");
+
+        if (!(rawSteps instanceof List<?> steps)) {
+            throw new IOException("Planner response does not contain a valid steps array");
+        }
+
+        if (steps.isEmpty() || steps.size() > AgentPlan.MAX_STEPS) {
+            throw new IOException("Planner must return between 1 and " + AgentPlan.MAX_STEPS + " steps");
+        }
+
+        List<AgentPlan.Step> parsedSteps = new ArrayList<>();
+
+        for (Object rawStep : steps) {
+            if (!(rawStep instanceof Map<?, ?> step)) {
+                throw new IOException("Invalid plan step");
+            }
+
+            int id = parseStepId(step.get("id"));
+
+            Object rawDescription = step.get("description");
+
+            if (!(rawDescription instanceof String description)) {
+                throw new IOException("Plan step description must be a string");
+            }
+
+            parsedSteps.add(new AgentPlan.Step(id, description));
+        }
+
+        try {
+            return new AgentPlan(parsedSteps);
+
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid plan returned by model: " + e.getMessage(), e);
+        }
+    }
+
+    private int parseStepId(Object value) throws IOException {
+
+        if (!(value instanceof Number number)) {
+            throw new IOException("Plan step id must be an integer");
+        }
+
+        double numericValue = number.doubleValue();
+
+        if (!Double.isFinite(numericValue)
+            || numericValue != Math.floor(numericValue)
+            || numericValue < 1
+            || numericValue > Integer.MAX_VALUE) {
+
+            throw new IOException("Invalid plan step id: " + value);
+        }
+        return number.intValue();
+    }
+}

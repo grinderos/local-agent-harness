@@ -1,6 +1,8 @@
 package harness;
 
 import harness.agent.Agent;
+import harness.agent.planning.AgentPlan;
+import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
 import harness.api.OllamaClient;
 import harness.api.PolyStrataClient;
@@ -73,13 +75,24 @@ public class Main {
         Agent agent = new Agent(client, toolRegistry, client.model(), MAX_AGENT_ITERATIONS);
 
         try {
-            String response = agent.run(getRequestMessageForChat());
+            String task = getRequestMessageForChat();
+
+            // Фаза 1. Планирование задачи.
+            TaskPlanner planner = new TaskPlanner(client, client.model());
+
+            AgentPlan plan = planner.createPlan(task);
+
+            System.out.println("\n===== Agent plan =====");
+            System.out.println(plan.toPromptText() + "\n");
+
+            // Фаза 2. Выполнение задачи по сформированному плану.
+            String response = agent.run(task, plan);
 
             System.out.println("\n===== Final answer =====");
             System.out.println(response);
 
         } catch (IOException e) {
-            System.out.println("Error during interaction with LLM.");
+            System.out.println("Error during agent execution.");
             e.printStackTrace();
         }
     }
@@ -108,20 +121,7 @@ public class Main {
 
     private static String getRequestMessageForChat() {
         return """
-                Проверь текущее состояние Git-репозитория.
-                Используй инструменты:
-                1. git_status — получить текущую ветку и список изменений.
-                2. git_diff — изучить staged и unstaged изменения.
-                Ничего не изменяй в проекте.
-                Не выполняй git add, commit, checkout или reset.
-                Подготовь отчёт:
-                1. Текущая ветка.
-                2. Какие файлы изменены, добавлены или удалены.
-                3. Какие изменения находятся в staged.
-                4. Какие изменения находятся в unstaged.
-                5. Есть ли untracked-файлы.
-                Не делай выводов о содержимом untracked-файлов:
-                git diff их не показывает.
+                Я пишу тебе запрос просто как к чату. Ты помнишь, какой проект ты изучал в предыдущем запросе?
                 """;
     }
 }
