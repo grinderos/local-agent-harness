@@ -1,5 +1,6 @@
 package harness.agent;
 
+import harness.agent.planning.AgentPlan;
 import harness.api.ChatClient;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
@@ -40,19 +41,41 @@ public class Agent {
      * @return финальный ответ модели
      */
     public String run(String userMessage) throws IOException {
+        return run(userMessage, null);
+    }
+
+    /**
+     * Запускает агента с предварительно сформированным планом.
+     */
+    public String run(String userMessage, AgentPlan plan) throws IOException {
 
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
         }
+
         System.out.printf("Call Agent: model=%s; tools:%s; max iterations=%s\n", model, toolRegistry.getDefinitions(), maxIterations);
-        System.out.println("Request to agent:\n'''\n" + userMessage + "\n'''");
+
+        String initialMessage = userMessage;
+
+        if (plan != null) {
+            initialMessage += """
+                Execution plan generated before execution:
+                %s
+                
+                Follow the plan in the specified order.
+                If you discover that a step needs adjustment,
+                use your judgment while keeping the original task as the goal.
+                """.formatted(plan.toPromptText());
+        }
+
+        System.out.println("\nRequest to agent:\n'''\n" + initialMessage + "\n'''");
         // Создаём историю текущего диалога.
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.user(userMessage));
+        messages.add(ChatMessage.user(initialMessage));
 
         // Запускаем Agent Loop.
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
-            System.out.printf("%nAgent iteration: %d/%d%n", iteration, maxIterations);
+            System.out.printf("Agent iteration: %d/%d%n", iteration, maxIterations);
             // Отправляем модели всю накопленную историю.
             ChatRequest request = new ChatRequest(model, messages, false, toolRegistry.getDefinitions());
             ChatMessage assistantMessage = client.chat(request).message();
@@ -82,6 +105,7 @@ public class Agent {
                 // Добавляем результат исполнения в историю.
                 messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), result));
             }
+            System.out.println();
         }
 
         // Сюда выполнение дойти не должно.
@@ -104,7 +128,7 @@ public class Agent {
         }
 
         try {
-            System.out.printf("Executing tool: id=%s, name=%s, arguments=%s%n\n", toolCall.id(), function.name(), function.arguments());
+            System.out.printf("Executing tool: id=%s, name=%s, arguments=%s\n", toolCall.id(), function.name(), function.arguments());
             return toolRegistry.execute(toolCall);
 
         } catch (RuntimeException e) {
