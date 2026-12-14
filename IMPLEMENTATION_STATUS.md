@@ -15,8 +15,9 @@
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
 | Проверенная ветка | `feature/application-layer` |
-| HEAD до набора Approval Handler | `72f933a827c1033bfd70f58e0a38fa78d02f5c5d` |
-| Версия проекта в `pom.xml` | `1.4.4` |
+| HEAD, на котором основан текущий набор | `11af0f78677c1835955de96c92694a8d1cd8cafe` |
+| Версия проекта в проверенной ветке | `1.4.5` |
+| Версия в подготовленном наборе | `1.4.6` |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
@@ -25,14 +26,14 @@
 
 ### Последний результат Maven, сообщённый пользователем
 
-Проверка после применения Tool capabilities / ToolPolicy на ветке `feature/application-layer`:
+Проверка после применения общего `ApprovalHandler`, подтверждения удаления и запуска Maven на ветке `feature/application-layer`:
 
 ```text
-Tests run: 184, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 197, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Это результат, сообщённый пользователем. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Набор Approval Handler, приложенный к этому журналу, ещё требует переноса в проект и отдельного Maven-прогона.
+Это результат, сообщённый пользователем. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Подготовленный в этом наборе Application workflow для подтверждения плана ещё требует применения и отдельного Maven-прогона.
 
 ---
 
@@ -46,13 +47,15 @@ BUILD SUCCESS
 | Agent Loop | Многошаговый цикл запрос → tool calls → tool results → следующий запрос; лимит итераций | DONE — базовый вариант |
 | Tool Registry | Регистрация инструментов и dispatch с проверкой policy | DONE — базовый вариант |
 | Tool capabilities | Классификация инструментов: чтение, Git, запись, удаление, build | DONE |
-| ToolPolicy | Политики CHAT / PLAN / AGENT; фильтрация definitions и проверка при dispatch | DONE — проверено пользователем, 184 теста успешно |
+| ToolPolicy | Политики CHAT / PLAN / AGENT; фильтрация definitions и проверка при dispatch | DONE — пользователь сообщил 184 passing tests |
 | Workspace | `WorkspacePathResolver`, работа с путями в пределах workspace | DONE — базовый вариант |
 | Исследование проекта | List directory, read file, search files, search in files | DONE |
 | Изменение проекта | Create file, write file, apply patch, delete file | DONE — базовый вариант |
-| Сборка | Maven Tool с разрешённым набором goals | DONE — базовый вариант; подтверждение запуска подготовлено в текущем наборе |
+| Сборка | Maven Tool с разрешённым набором goals и подтверждением запуска | DONE — пользователь сообщил 197 passing tests |
 | Git | Git Status и Git Diff tools | DONE |
 | Планирование | `AgentPlan`, `TaskPlanner`, `submit_plan`, базовая валидация шагов | DONE — начальная реализация |
+| Общий Approval Handler | `ApprovalRequest`, `ApprovalType`, `ApprovalHandler`, Console adapter | DONE — пользователь сообщил 197 passing tests |
+| Подтверждение удаления | `DeleteFileTool` запрашивает подтверждение через общий port | DONE — пользователь сообщил 197 passing tests |
 | Конфигурация | `AppConfig`, `ModelProvider`, `ModelSettings`; настройки из environment | DONE — базовый вариант |
 | Создание клиентов | `ChatClientFactory`, `ChatClientProvider`; endpoint/model/timeouts и имя env-переменной ключа | DONE — базовый вариант |
 | Сессии | `ChatSession`, `SessionRepository`, `InMemorySessionRepository` | DONE — in-memory вариант |
@@ -64,13 +67,13 @@ BUILD SUCCESS
 
 | Область | Текущее состояние | Что требуется |
 |---|---|---|
-| Этап 1 целиком | Конфигурация, сессии и основные use cases реализованы | Перевести `Main` на thin bootstrap и подключить frontend через Application Layer |
+| Этап 1 целиком | Конфигурация, сессии и основные use cases реализованы | Перевести `Main` на thin bootstrap и подключить Console Frontend через Application Layer |
 | RunMode | Есть `CHAT`, `PLAN`, `AGENT`; `ChatService` разрешает только `CHAT` | Подключить все пользовательские режимы к полноценным workflows |
-| Approval | Подготовлен общий `ApprovalHandler`, структурированный `ApprovalRequest`, Console adapter; в этом наборе подключены удаление и Maven | Перенести набор, выполнить Maven-тесты; затем связать approval плана с TaskManager |
-| Main | Одноразовый запуск с hardcoded provider/workspace/request; shared approval handler вынесет подтверждение из тела `Main` | Оставить только wiring/launch; запускать Console Frontend через Application Layer |
+| Подтверждение плана | Подготовлены `AgentTaskService` и `AgentTaskResult`, связывающие Planner → ApprovalHandler → Agent; набор ещё не применён/не проверен | Применить пакет, подтвердить тестами; затем расширить coordinator до TaskManager |
+| Main | Одноразовый запуск с hardcoded provider/workspace/request; в этом наборе прямой вызов `Agent` заменяется вызовом Application service | Оставить только wiring/launch; запускать Console Frontend через Application Layer |
 | Console Frontend | Не реализован | Создать REPL, команды управления режимом/моделью/workspace/сессиями |
 | TaskPlanner | Отправляет модели только `submit_plan`; не исследует workspace | Добавить read-only research loop и строить план на фактическом коде |
-| AGENT workflow | Есть Planner и Agent, но нет сквозного управления подтверждением плана | Согласовать plan → approval → execution через Task Manager; до этого AGENT write flow не считается полностью защищённым |
+| Agent workflow | План → одобрение → запуск Agent подготовлены на уровне application service, но ещё не подтверждены Maven-тестами; полного TaskManager пока нет | Проверить текущий coordinator, затем добавить состояния задачи, события и управление ошибками |
 | Agent history | `ChatService` хранит историю CHAT в `ChatSession`; `Agent.run()` создаёт локальную историю одной задачи | Перенести долгую историю и состояние agent task в управляемую сессию |
 | Model generation parameters | Endpoint, model и timeouts конфигурируются; параметры генерации PolyStrata пока зашиты в клиенте | Вынести поддерживаемые параметры в model profile и согласовать provider-specific настройки |
 | Session immutability | Список `ChatSession.messages` копируется, но вложенные коллекции в `ChatMessage.toolCalls` и `FunctionCall.arguments` могут оставаться изменяемыми | Добавить глубокое копирование/неизменяемые DTO и тесты перед persistence |
@@ -82,7 +85,7 @@ BUILD SUCCESS
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| End-to-end подтверждение плана до первой записи в AGENT | NOT STARTED; `ApprovalType.EXECUTE_PLAN` подготовлен как тип, но workflow ещё не подключён | 2 / 4 |
+| End-to-end подтверждение плана до первой записи в AGENT | Подготовлена реализация; ожидает применения и Maven-проверки | 2 / 4 |
 | Интерактивный `ConsoleApplication` / REPL | NOT STARTED | 3 |
 | Команды `/help`, `/mode`, `/model`, `/repo`, `/new`, `/sessions`, `/use`, `/exit` | NOT STARTED | 3 |
 | Многоходовый CHAT через Console Frontend | Application service есть; frontend не подключён | 3 |
@@ -96,6 +99,8 @@ BUILD SUCCESS
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
 | `jpackage` Windows distribution | NOT STARTED | 9 |
 
+**Этап 2 остаётся PARTIAL**, пока подготовленный сквозной plan approval не будет применён и проверен. Сам по себе успешный compile или наличие `ApprovalType.EXECUTE_PLAN` не является подтверждением выполнения критерия.
+
 ---
 
 ## 5. Gate готовности к разработке локальной моделью
@@ -105,8 +110,9 @@ BUILD SUCCESS
 - [ ] Модель умеет самостоятельно изучать структуру workspace, искать и читать необходимые файлы.
 - [ ] Модель умеет создавать и изменять файлы безопасными инструментами.
 - [x] Базовые capabilities и ToolPolicy блокируют запрещённые категории на уровне dispatch (пользователь сообщил 184 passing tests).
+- [x] Удаление и запуск Maven требуют общего frontend-независимого approval port (пользователь сообщил 197 passing tests).
 - [ ] PLAN гарантированно не меняет проект и не запускает сборку в интегрированном application workflow.
-- [ ] AGENT показывает план и ждёт подтверждения перед изменениями.
+- [ ] AGENT показывает план и ждёт подтверждения перед изменениями (workflow подготовлен в текущем пакете, ожидает проверки).
 - [ ] Git diff/status и Maven compile/test доступны, результаты возвращаются модели.
 - [ ] Есть лимиты контекста, tool output, итераций и времени.
 - [ ] Долгие операции можно отменить.
@@ -142,15 +148,22 @@ Gate принимает Архитектор после анализа акту�
 - Пользователь сообщил результат `mvn clean test`: 184 теста, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
 - Базовые политики инструментов отмечены DONE; полноценная интеграция workflows по режимам ещё не завершена.
 
-### 2026-12-14 — Подготовлен общий Approval Handler (ожидает применения и Maven-проверки)
+### 2026-12-14 — Общий Approval Handler и подтверждение операций
 
-- Добавлены контракты `ApprovalRequest`, `ApprovalType`, `ApprovalHandler`.
-- Добавлен `ConsoleApprovalHandler` как Console adapter; точные токены подтверждения: `DELETE` для удаления и `RUN` для Maven.
-- `DeleteFileTool` использует общий approval port; временный legacy adapter сохранён для совместимости старых вызовов.
-- `MavenTool` запрашивает подтверждение до запуска процесса; при отсутствии handler действует fail-closed.
-- `Main` использует один общий ConsoleApprovalHandler для удаления и Maven.
-- Добавлены тесты структурированного запроса, Console adapter, подтверждения/отказа удаления и Maven.
-- Набор подготовлен для локального применения; Maven-результат ещё не получен. Stage 2 остаётся PARTIAL, поскольку plan approval должен быть подключён через TaskManager.
+- Общий `ApprovalHandler`, структурированный `ApprovalRequest` и `ConsoleApprovalHandler` применены в ветке.
+- `DeleteFileTool` и `MavenTool` используют общий port; Maven-конструктор без handler работает fail-closed.
+- Console требует точные токены `DELETE` для удаления и `RUN` для Maven; EOF и неверный токен отклоняют запрос.
+- Пользователь сообщил результат `mvn clean test`: 197 тестов, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
+
+### 2026-12-14 — Подготовлен Application workflow подтверждения плана (ожидает проверки)
+
+- Добавлены `AgentTaskService` и `AgentTaskResult` в `harness.application.task`.
+- Workflow: проверка задачи → `TaskPlanner.createPlan` → `ApprovalRequest.executePlan` → `ApprovalHandler` → `Agent.run(task, plan)` только при явном одобрении.
+- Для Console используется существующий токен `APPROVE`; план и исходная задача выводятся в деталях approval request.
+- При отклонении возвращается `PLAN_REJECTED`, а Agent не вызывается. Ошибки планировщика/approval handler также не приводят к запуску Agent.
+- `Main` направляет запуск через Application service, а не вызывает `Agent` напрямую.
+- Добавлены тесты одобрения, отказа, ошибки approval handler, ошибки Planner и пустой задачи.
+- Набор подготовлен на базе HEAD `11af0f78677c1835955de96c92694a8d1cd8cafe`; Maven-результат ещё не получен. Этап 2 остаётся PARTIAL.
 
 ---
 

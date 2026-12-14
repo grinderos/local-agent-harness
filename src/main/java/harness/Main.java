@@ -1,13 +1,14 @@
 package harness;
 
 import harness.agent.Agent;
-import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
 import harness.api.OllamaClient;
 import harness.api.PolyStrataClient;
-import harness.console.approval.ConsoleApprovalHandler;
 import harness.application.approval.ApprovalHandler;
+import harness.application.task.AgentTaskResult;
+import harness.application.task.AgentTaskService;
+import harness.console.approval.ConsoleApprovalHandler;
 import harness.execution.CommandExecutor;
 import harness.execution.ProcessCommandExecutor;
 import harness.tools.ToolRegistry;
@@ -63,20 +64,22 @@ public class Main {
         );
 
         Agent agent = new Agent(client, toolRegistry, client.model(), MAX_AGENT_ITERATIONS);
+        TaskPlanner planner = new TaskPlanner(client, client.model());
+        AgentTaskService agentTaskService = new AgentTaskService(planner, agent, approvalHandler);
 
         try {
             String task = getRequestMessageForChat();
-            TaskPlanner planner = new TaskPlanner(client, client.model());
-            AgentPlan plan = planner.createPlan(task);
+            AgentTaskResult result = agentTaskService.executeTask(task);
 
-            System.out.println("\n===== Agent plan =====");
-            System.out.println(plan.toPromptText() + "\n");
+            if (result.status() == AgentTaskResult.Status.PLAN_REJECTED) {
+                System.out.println("Plan was not approved. Agent execution was not started.");
+                return;
+            }
 
-            String response = agent.run(task, plan);
             System.out.println("\n===== Final answer =====");
-            System.out.println(response);
+            System.out.println(result.response().orElse("The agent returned no final text response."));
         } catch (IOException exception) {
-            System.out.println("Error during agent execution.");
+            System.out.println("Error during agent task.");
             exception.printStackTrace();
         }
     }
