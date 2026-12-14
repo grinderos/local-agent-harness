@@ -11,15 +11,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/**
- * Регистрация, поиск и маршрутизация инструментов
- */
+/** Registration, lookup and policy-aware dispatch of agent tools. */
 public class ToolRegistry {
 
-    private final Map<String, AgentTool> tools;
+    private final Map<String, RegisteredTool> tools;
 
     public ToolRegistry(List<AgentTool> registeredTools) {
-        Map<String, AgentTool> registry = new LinkedHashMap<>();
+        Objects.requireNonNull(registeredTools, "Registered tools must not be null");
+
+        Map<String, RegisteredTool> registry = new LinkedHashMap<>();
 
         for (AgentTool tool : registeredTools) {
             Objects.requireNonNull(tool, "Tool must not be null");
@@ -31,28 +31,36 @@ public class ToolRegistry {
                 throw new IllegalArgumentException("Tool name must not be empty");
             }
 
-            if (registry.putIfAbsent(name, tool) != null) {
+            ToolCapability capability = Objects.requireNonNull(tool.capability(), "Tool capability must not be null");
+            RegisteredTool registeredTool = new RegisteredTool(tool, capability);
+
+            if (registry.putIfAbsent(name, registeredTool) != null) {
                 throw new IllegalArgumentException("Duplicate tool name: " + name);
             }
         }
+
         this.tools = Collections.unmodifiableMap(registry);
     }
 
-    /**
-     * Возвращает описания всех зарегистрированных инструментов.
-     * Эти описания отправляются LLM.
-     */
-    public List<ToolDefinition> getDefinitions() {
+    /** Returns only the schemas permitted by the supplied policy. */
+    public List<ToolDefinition> getDefinitions(ToolPolicy policy) {
+        Objects.requireNonNull(policy, "Tool policy must not be null");
+
         return tools.values()
                 .stream()
-                .map(AgentTool::definition)
+                .filter(registered -> policy.allows(registered.capability()))
+                .map(registered -> registered.tool().definition())
                 .toList();
     }
 
     /**
-     * Находит инструмент и передаёт ему аргументы для исполнения.
+     * Executes a model-requested tool after checking its capability.
+     * This dispatch check is required even when the tool schema was hidden
+     * from the model by {@link #getDefinitions(ToolPolicy)}.
      */
-    public String execute(ToolCall toolCall) {
+    public String execute(ToolCall toolCall, ToolPolicy policy) {
+        Objects.requireNonNull(policy, "Tool policy must not be null");
+
         if (toolCall == null || toolCall.function() == null) {
             throw new IllegalArgumentException("Invalid tool call");
         }
@@ -64,12 +72,18 @@ public class ToolRegistry {
             throw new IllegalArgumentException("Tool name must not be empty");
         }
 
-        AgentTool tool = tools.get(name);
-
-        if (tool == null) {
+        RegisteredTool registeredTool = tools.get(name);
+        if (registeredTool == null) {
             throw new IllegalArgumentException("Unknown tool: " + name);
         }
 
-        return tool.execute(function.arguments());
+        if (!policy.allows(registeredTool.capability())) {
+            throw new ToolPermissionDeniedException(name, registeredTool.capability(), policy);
+        }
+
+        return registeredTool.tool().execute(function.arguments());
+    }
+
+    private record RegisteredTool(AgentTool tool, ToolCapability capability) {
     }
 }

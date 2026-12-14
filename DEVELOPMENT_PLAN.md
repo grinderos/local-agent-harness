@@ -218,7 +218,7 @@ JavaFX Application Thread используется только для UI. За�
 
 ### Этап 0. Базовый Agent Core — преимущественно выполнен
 
-- [x] Java 21 / Maven проект.
+- [x] Java 25 / Maven проект.
 - [x] ChatClient и подключения к Ollama/PolyStrata.
 - [x] DTO для chat messages и tool calling.
 - [x] Tool Registry и маршрутизация вызовов.

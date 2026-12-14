@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.function.Function;
 
 /** Creates a provider-specific ChatClient from non-secret model settings. */
-public final class ChatClientFactory {
+public class ChatClientFactory implements ChatClientProvider {
 
     private final Function<String, String> environmentLookup;
 
@@ -38,6 +38,11 @@ public final class ChatClientFactory {
                     settings.requestTimeout()
             );
         };
+    }
+
+    @Override
+    public ChatClient getClient(ModelSettings settings) {
+        return create(settings);
     }
 
     private String resolveApiKey(ModelSettings settings) {

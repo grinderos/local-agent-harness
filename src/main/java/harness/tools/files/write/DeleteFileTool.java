@@ -1,6 +1,7 @@
-
 package harness.tools.files.write;
 
+import harness.application.approval.ApprovalHandler;
+import harness.application.approval.ApprovalRequest;
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
 import harness.tools.AgentTool;
@@ -16,12 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/**
- * Удаляет один файл внутри workspace.
- *
- * Удаление разрешается только после подтверждения,
- * полученного от приложения-хоста, а не от LLM.
- */
+/** Deletes one regular file inside the workspace after host approval. */
 public class DeleteFileTool implements AgentTool {
 
     private static final ToolDefinition DEFINITION =
@@ -46,27 +42,44 @@ public class DeleteFileTool implements AgentTool {
             );
 
     private final WorkspacePathResolver pathResolver;
-    private final DeletionApproval deletionApproval;
+    private final ApprovalHandler approvalHandler;
 
     /**
-     * Контракт подтверждения удаления.
-     *
-     * Реализацию предоставляет приложение-хост.
-     * LLM не может передать подтверждение через аргументы инструмента.
+     * Legacy constructor retained so existing deletion tests/callers remain source-compatible.
+     * New application wiring should use {@link #withApprovalHandler(WorkspacePathResolver, ApprovalHandler)}.
      */
-    @FunctionalInterface
-    public interface DeletionApproval {
-
-        /**
-         * @param relativePath путь относительно workspace
-         * @return true, если пользователь разрешил удаление
-         */
-        boolean confirm(String relativePath);
+    @Deprecated(forRemoval = false)
+    public DeleteFileTool(WorkspacePathResolver pathResolver, DeletionApproval deletionApproval) {
+        this(pathResolver, adaptLegacyApproval(deletionApproval), true);
     }
 
-    public DeleteFileTool(WorkspacePathResolver pathResolver, DeletionApproval deletionApproval) {
+    private DeleteFileTool(
+            WorkspacePathResolver pathResolver,
+            ApprovalHandler approvalHandler,
+            boolean ignored
+    ) {
         this.pathResolver = Objects.requireNonNull(pathResolver, "Path resolver must not be null");
-        this.deletionApproval = Objects.requireNonNull(deletionApproval, "Deletion approval must not be null");
+        this.approvalHandler = Objects.requireNonNull(approvalHandler, "Approval handler must not be null");
+    }
+
+    /** Creates the tool with the shared application-level approval port. */
+    public static DeleteFileTool withApprovalHandler(
+            WorkspacePathResolver pathResolver,
+            ApprovalHandler approvalHandler
+    ) {
+        return new DeleteFileTool(pathResolver, approvalHandler, true);
+    }
+
+    private static ApprovalHandler adaptLegacyApproval(DeletionApproval deletionApproval) {
+        Objects.requireNonNull(deletionApproval, "Deletion approval must not be null");
+        return request -> deletionApproval.confirm(request.details().get("path"));
+    }
+
+    /** @deprecated Use the application-level {@link ApprovalHandler}. */
+    @Deprecated(forRemoval = false)
+    @FunctionalInterface
+    public interface DeletionApproval {
+        boolean confirm(String relativePath);
     }
 
     @Override
@@ -76,65 +89,43 @@ public class DeleteFileTool implements AgentTool {
 
     @Override
     public String execute(Map<String, Object> arguments) {
-
         String requestedPath = getRequiredString(arguments, "path");
 
-        // Не разрешаем удалять символические ссылки
-        // и обращаться к файлам через символические ссылки в пути.
+        // Reject links before resolveExisting(), which follows symbolic links.
         rejectSymbolicLinks(requestedPath);
 
-        // Проверяем существование файла и принадлежность workspace.
         Path file = pathResolver.resolveExisting(requestedPath);
-
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Path is not a regular file: " + requestedPath);
         }
 
         String relativePath = getRelativePath(file);
-
-        // Подтверждение получает приложение-хост.
-        // Отказ не приводит к изменению файла.
-        if (!deletionApproval.confirm(relativePath)) {
+        if (!approvalHandler.requestApproval(ApprovalRequest.deleteFile(relativePath))) {
             return "Deletion cancelled by user: " + relativePath;
         }
 
         try {
             Files.delete(file);
-
             return "File deleted successfully: " + relativePath;
-
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to delete file: " + requestedPath, e);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Failed to delete file: " + requestedPath, exception);
         }
     }
 
     private String getRequiredString(Map<String, Object> arguments, String name) {
         Object value = arguments == null ? null : arguments.get(name);
-
         if (!(value instanceof String stringValue) || stringValue.isBlank()) {
             throw new IllegalArgumentException("Tool argument '" + name + "' must be a non-empty string");
         }
-
         return stringValue;
     }
 
-    /**
-     * Проверяет лексический путь до вызова resolveExisting().
-     *
-     * resolveExisting() возвращает реальный путь и разрешает
-     * символические ссылки. Для удаления это нежелательно:
-     * иначе переданный путь к ссылке может привести к удалению
-     * файла, на который она указывает.
-     */
     private void rejectSymbolicLinks(String requestedPath) {
-
         try {
             Path requested = Path.of(requestedPath);
-
             Path candidate = requested.isAbsolute()
                     ? requested
                     : pathResolver.getWorkspaceRoot().resolve(requested);
-
             Path normalized = candidate.toAbsolutePath().normalize();
             Path workspaceRoot = pathResolver.getWorkspaceRoot();
 
@@ -142,19 +133,15 @@ public class DeleteFileTool implements AgentTool {
                 throw new SecurityException("Access outside workspace is not allowed: " + requestedPath);
             }
 
-            // Проверяем каждый компонент пути, включая родительские директории.
             Path current = workspaceRoot;
-
             for (Path part : workspaceRoot.relativize(normalized)) {
                 current = current.resolve(part);
-
                 if (Files.isSymbolicLink(current)) {
                     throw new IllegalArgumentException("Symbolic links cannot be deleted: " + requestedPath);
                 }
             }
-
-        } catch (InvalidPathException e) {
-            throw new IllegalArgumentException("Invalid path: " + requestedPath, e);
+        } catch (InvalidPathException exception) {
+            throw new IllegalArgumentException("Invalid path: " + requestedPath, exception);
         }
     }
 
