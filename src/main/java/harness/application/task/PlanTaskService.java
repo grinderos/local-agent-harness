@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.Agent;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
@@ -13,9 +14,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/**
- * Runs the read-only research and planning phases for PLAN and AGENT tasks.
- */
+/** Runs the read-only research and planning phases for PLAN and AGENT tasks. */
 public final class PlanTaskService {
 
     private final ChatClientProvider chatClientProvider;
@@ -57,11 +56,4 @@ public final class PlanTaskService {
         return new TaskPlanner(client, client.model()).createPlan(userTask, research.summary());
     }
 
-    /**
-     * Convenience entry point that always researches the workspace before planning.
-     */
-    public AgentPlan createPlan(ChatSession session, String userTask) throws IOException {
-        WorkspaceResearchResult research = researchWorkspace(session, userTask);
-        return createPlan(session, userTask, research);
-    }
 }

@@ -52,7 +52,10 @@ public final class TaskManager {
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "Event publisher must not be null");
     }
 
-    /** Returns the in-memory task history associated with a session. */
+    /**
+     * Returns the task history associated with a session. This query is exposed at the
+     * application layer so frontends can display task history without accessing the repository.
+     */
     public List<TaskSnapshot> getTasksForSession(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         return taskRepository.findBySessionId(sessionId);

@@ -66,8 +66,8 @@ public final class ConsoleApplication {
         output.println("Type /help to see available commands.");
         output.println("Active session: " + activeSessionId);
 
-        boolean running = true;
-        while (running) {
+        boolean shouldContinue = true;
+        while (shouldContinue) {
             ChatSession session = activeSession();
             output.print("harness[" + session.mode() + "]> ");
             output.flush();
@@ -82,7 +82,7 @@ public final class ConsoleApplication {
             }
 
             if (line.startsWith("/")) {
-                running = executeCommand(line);
+                shouldContinue = executeCommand(line);
             } else {
                 sendMessage(line);
             }
@@ -98,6 +98,7 @@ public final class ConsoleApplication {
                 : sessions.getFirst().id();
     }
 
+    /** Returns false only when the user requests that the REPL exit. */
     private boolean executeCommand(String rawCommand) {
         int separator = firstWhitespace(rawCommand);
         String command = (separator < 0 ? rawCommand.substring(1) : rawCommand.substring(1, separator))
@@ -105,7 +106,7 @@ public final class ConsoleApplication {
         String arguments = separator < 0 ? "" : rawCommand.substring(separator).trim();
 
         try {
-            return switch (command) {
+            switch (command) {
                 case "help" -> showHelp(arguments);
                 case "new" -> createSession(arguments);
                 case "mode" -> changeMode(arguments);
@@ -113,49 +114,46 @@ public final class ConsoleApplication {
                 case "use" -> switchSession(arguments);
                 case "repo" -> changeWorkspace(arguments);
                 case "model" -> changeModel(arguments);
-                case "exit", "quit" -> exit(arguments);
-                default -> {
-                    output.println("Unknown command: /" + command + ". Type /help for available commands.");
-                    yield true;
+                case "exit", "quit" -> {
+                    exit(arguments);
+                    return false;
                 }
-            };
+                default -> output.println("Unknown command: /" + command + ". Type /help for available commands.");
+            }
         } catch (RuntimeException exception) {
             output.println("Command failed: " + safeMessage(exception));
-            return true;
         }
-    }
-
-    private boolean showHelp(String arguments) {
-        requireNoArguments("/help", arguments);
-        output.println(HELP);
         return true;
     }
 
-    private boolean createSession(String arguments) {
+    private void showHelp(String arguments) {
+        requireNoArguments("/help", arguments);
+        output.println(HELP);
+    }
+
+    private void createSession(String arguments) {
         RunMode mode = arguments.isBlank() ? RunMode.CHAT : RunMode.from(arguments);
         ChatSession current = activeSession();
         ChatSession created = sessionService.createSession(mode, current.workspace(), current.modelSettings());
         activeSessionId = created.id();
         output.println("Created " + mode + " session: " + created.id());
-        return true;
     }
 
-    private boolean changeMode(String arguments) {
+    private void changeMode(String arguments) {
         if (arguments.isBlank()) {
             throw new IllegalArgumentException("Usage: /mode <chat|plan|agent>");
         }
         RunMode mode = RunMode.from(arguments);
         ChatSession updated = sessionService.changeMode(activeSessionId, mode);
         output.println("Session mode changed to: " + updated.mode());
-        return true;
     }
 
-    private boolean listSessions(String arguments) {
+    private void listSessions(String arguments) {
         requireNoArguments("/sessions", arguments);
         List<ChatSession> sessions = sessionService.getSessions();
         if (sessions.isEmpty()) {
             output.println("No sessions.");
-            return true;
+            return;
         }
 
         output.println("Sessions:");
@@ -164,10 +162,9 @@ public final class ConsoleApplication {
             output.printf("%s %s | %s | %s | %s%n",
                     marker, session.id(), session.mode(), session.title(), session.workspace());
         }
-        return true;
     }
 
-    private boolean switchSession(String arguments) {
+    private void switchSession(String arguments) {
         if (arguments.isBlank()) {
             throw new IllegalArgumentException("Usage: /use <session-id>");
         }
@@ -182,14 +179,13 @@ public final class ConsoleApplication {
         ChatSession selected = sessionService.getSession(sessionId);
         activeSessionId = selected.id();
         output.println("Active session: " + selected.id());
-        return true;
     }
 
-    private boolean changeWorkspace(String arguments) {
+    private void changeWorkspace(String arguments) {
         ChatSession current = activeSession();
         if (arguments.isBlank()) {
             output.println("Workspace: " + current.workspace());
-            return true;
+            return;
         }
 
         Path workspace = Path.of(unquote(arguments)).toAbsolutePath().normalize();
@@ -199,17 +195,16 @@ public final class ConsoleApplication {
 
         ChatSession updated = sessionService.changeWorkspace(activeSessionId, workspace);
         output.println("Workspace changed to: " + updated.workspace());
-        return true;
     }
 
-    private boolean changeModel(String arguments) {
+    private void changeModel(String arguments) {
         ChatSession current = activeSession();
         if (arguments.isBlank()) {
             ModelSettings settings = current.modelSettings();
             output.printf("Model: provider=%s, model=%s, endpoint=%s, apiKeyEnv=%s%n",
                     settings.provider().id(), settings.model(), settings.endpoint(),
                     settings.apiKeyEnvironmentVariable() == null ? "not set" : settings.apiKeyEnvironmentVariable());
-            return true;
+            return;
         }
 
         String[] parts = arguments.split("\\s+", 2);
@@ -230,12 +225,10 @@ public final class ConsoleApplication {
         output.println("Credentials are read from environment variable: "
                 + (updatedSettings.apiKeyEnvironmentVariable() == null
                 ? "not required/configured" : updatedSettings.apiKeyEnvironmentVariable()));
-        return true;
     }
 
-    private boolean exit(String arguments) {
+    private void exit(String arguments) {
         requireNoArguments("/exit", arguments);
-        return false;
     }
 
     private void sendMessage(String content) {

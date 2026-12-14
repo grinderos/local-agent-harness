@@ -43,6 +43,7 @@ import java.util.Scanner;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,11 +219,27 @@ class ConsoleApplicationTest {
     }
 
     @Test
-    void shouldListSessionsAndShowActiveMarker() {
-        runConsole("/sessions\n/exit\n");
+    void shouldContinueAfterListingSessionsAndChangingWorkspaceAndModel() {
+        chatClient.addResponse(finalResponse("Console still accepts input"));
+        String commands = "/repo \"" + temporaryDirectory + "\"\n"
+                + "/sessions\n"
+                + "/repo\n"
+                + "/model ollama\n"
+                + "/model\n"
+                + "Ping\n"
+                + "/exit\n";
 
+        runConsole(commands);
+
+        ChatSession session = sessionService.getSessions().getFirst();
+        assertEquals(temporaryDirectory.toAbsolutePath().normalize(), session.workspace());
+        assertEquals(ModelProvider.OLLAMA, session.modelSettings().provider());
         assertTrue(outputText().contains("Sessions:"));
         assertTrue(outputText().contains("* "));
+        assertTrue(outputText().contains("Workspace changed to:"));
+        assertTrue(outputText().contains("Workspace:"));
+        assertTrue(outputText().contains("Model changed: provider=ollama"));
+        assertTrue(outputText().contains("Console still accepts input"));
     }
 
     private void runConsole(String input) {

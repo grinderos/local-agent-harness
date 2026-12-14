@@ -66,6 +66,8 @@ class TaskManagerTest {
         assertEquals(List.of(TaskState.NEW, TaskState.RESEARCHING, TaskState.PLANNING, TaskState.COMPLETED),
                 states(events));
         assertEquals(1, repository.findBySessionId(session.id()).size());
+        assertEquals(List.of(result), manager.getTasksForSession(session.id()));
+        assertTrue(manager.getTasksForSession(java.util.UUID.randomUUID()).isEmpty());
     }
 
     @Test
@@ -176,11 +178,12 @@ class TaskManagerTest {
     }
 
     private static FakeChatClient clientWithResearchAndPlan() {
-        return new FakeChatClient(
+        FakeChatClient client = new FakeChatClient(
                 toolCallResponse("list_directory", Map.of("path", ".")),
                 finalResponse("The workspace is a Maven project with src/main and src/test."),
                 planResponse()
         );
+        return client;
     }
 
     private static List<TaskState> states(List<ApplicationEvent> events) {
