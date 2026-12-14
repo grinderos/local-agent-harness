@@ -16,7 +16,7 @@
 | Репозиторий | `grinderos/local-agent-harness` |
 | Default branch | `develop` |
 | Рабочая ветка | `feature/console-frontend` |
-| Базовый HEAD для текущего hotfix | `d9c52bd7ebcb94270e7b9418a45acd891976453d` |
+| Базовый HEAD для текущего hotfix | `2d60578c8e20d67b6a51a0ebed24b6c0e54d41eb` |
 | HEAD `develop` на момент последней проверки | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
 | Версия проекта | `1.6.0` — не изменять в рамках hotfix |
 | Java release | `25` |
@@ -26,14 +26,14 @@
 
 ### Последний результат Maven, сообщённый пользователем
 
-Пользователь подтвердил после применения предыдущего hotfix:
+Пользователь подтвердил после применения hotfix с Agent completion и compact execution trace на HEAD `2d60578c8e20d67b6a51a0ebed24b6c0e54d41eb`:
 
 ```text
-Tests run: 238, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 242, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Результат относится к предыдущему состоянию ветки до текущего набора изменений. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Текущий hotfix ещё не применён пользователем и не проходил Maven-проверку.
+Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Новый hotfix по устойчивости `apply_patch` к LF/CRLF ещё не применён пользователем; его ожидаемый результат — 245 тестов при неизменных 0 failures, 0 errors и 1 skipped.
 
 ### Ручная проверка Stage 4, сообщённая пользователем
 
@@ -56,7 +56,7 @@ BUILD SUCCESS
 | API клиентов | `ChatClient`, Ollama и PolyStrata | DONE |
 | Конфигурация | `AppConfig`, `ModelProvider`, `ModelSettings`; настройки из environment | DONE — базовый вариант |
 | Создание клиентов | `ChatClientFactory`, `ChatClientProvider`; API key только через env reference | DONE |
-| Tool Calling / Agent Loop | Tool DTO, Registry, loop с лимитом итераций | DONE — базовый вариант; обработка incomplete результата в текущем hotfix |
+| Tool Calling / Agent Loop | Tool DTO, Registry, loop с лимитом итераций | DONE — обработка incomplete результата прошла 242 теста на Java 25 |
 | Tool capabilities / ToolPolicy | CHAT / PLAN / AGENT; fail-closed классификация и проверки при dispatch | DONE — пользователь сообщил 184 passing tests |
 | Workspace tools | list/read/search/create/write/patch/delete, Git status/diff, Maven | DONE — базовый вариант |
 | Approval | Общий `ApprovalHandler`, Console adapter, подтверждение delete/Maven | DONE — пользователь сообщил 197 passing tests |
@@ -84,7 +84,7 @@ BUILD SUCCESS
 | AGENT | Research → plan → approval → execution; удаление и Maven имеют отдельные подтверждения | Отдельный post-execution verification state пока не реализован |
 | Session immutability | Список `ChatSession.messages` копируется неглубоко | Глубокая неизменяемость вложенных DTO перед persistence |
 | Agent trace | Core публикует структурированные события с кратким summary и полными аргументами/результатами; Console показывает компактные строки и не печатает исходные промпты/код | JavaFX UI сможет отображать детали в раскрываемой панели; persistent trace не реализован |
-| Agent result | TaskManager теперь должен считать достижение max iterations ошибкой задачи | Применить hotfix и подтвердить regression test на Java 25 |
+| Agent result | TaskManager считает достижение max iterations ошибкой задачи | Пользователь подтвердил 242 passing tests на Java 25 |
 
 ---
 
@@ -103,7 +103,7 @@ BUILD SUCCESS
 | `jpackage` Windows distribution | NOT STARTED | 9 |
 
 **Этап 3 — DONE** по пользовательскому результату `225 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.  
-**Этап 4 — PARTIAL**: автоматические тесты (238) и основные ручные сценарии PLAN/AGENT пройдены. Текущий hotfix исправляет недостоверное завершение Agent и добавляет структурированный trace; Stage 4 можно закрыть после успешного Maven-прогона hotfix и проверки компактного вывода.
+**Этап 4 — PARTIAL**: автоматические тесты (242) и основные ручные сценарии PLAN/AGENT пройдены. Новый hotfix повышает устойчивость `apply_patch` к разным окончаниям строк; Stage 4 можно закрыть после Maven-прогона (ожидается 245 тестов) и ручной проверки патчей на Windows workspace.
 
 ---
 
@@ -120,7 +120,8 @@ BUILD SUCCESS
 - [ ] Есть лимиты контекста, tool output, времени и операций на задачу.
 - [ ] Долгие операции можно отменить.
 - [ ] Пользователь может просмотреть diff и итоговый отчёт перед принятием изменений.
-- [ ] Прохождение max iterations приводит к FAILED, а не к ложному COMPLETED — regression test добавлен в hotfix, ожидает выполнения пользователем.
+- [x] Прохождение max iterations приводит к FAILED, а не к ложному COMPLETED — пользователь подтвердил 242 passing tests.
+- [ ] `apply_patch` сопоставляет LF/CRLF без потери исходного стиля строк — regression tests добавлены в текущий hotfix, ожидают Maven-прогона на Java 25.
 
 Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического сценария. Наличие отдельных компонентов не означает автоматического прохождения Gate.
 
@@ -177,8 +178,19 @@ BUILD SUCCESS
 - Добавлены frontend-независимые `AgentExecutionEvent` и `AgentExecutionListener`; события содержат краткое summary и полные arguments/result для диагностики и будущего UI.
 - Agent и TaskPlanner больше не печатают полные prompts/ChatRequest; Console больше не печатает определения всех tools и сырые arguments (в частности содержимое файлов). Выводит одну компактную строку на завершённый tool call; для Maven показывает краткий статус.
 - Полные детали остаются в событии и не выводятся в Console по умолчанию. Временный подробный вывод можно включить JVM property `-Dharness.agent.trace.details=true`; будущий JavaFX UI сможет показывать эти поля по раскрытию без изменения Agent Core.
-- Добавлены четыре теста; ожидаемое количество suite — 242 (`238 + 4`), 1 skipped ожидается из-за Windows symlink limitation.
-- Maven-проверка hotfix ожидает выполнения пользователем на Java 25. Версия остаётся `1.6.0`.
+- Добавлены четыре теста; пользователь сообщил `242 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25. Версия остаётся `1.6.0`.
+
+
+### 2026-12-14 — Hotfix: ApplyPatchTool line-ending compatibility
+
+- База: `feature/console-frontend` HEAD `2d60578c8e20d67b6a51a0ebed24b6c0e54d41eb`; версия `1.6.0`.
+- `ApplyPatchTool` нормализует CRLF/LF/CR только для поиска, сохраняя карту смещений в оригинальном тексте; изменяется только найденный диапазон, остальной файл остаётся неизменным.
+- Поиск уникальности выполняется после нормализации, поэтому повторяющиеся фрагменты с разными line endings не обходят защиту от неоднозначного patch.
+- Новая замена получает стиль первого обнаруженного окончания строки исходного файла; для файлов без переводов строк используется `System.lineSeparator()`.
+- Добавлены три регрессионных теста: LF patch → CRLF file, CRLF patch → LF file, неоднозначное совпадение в смешанном файле.
+- Целевые 19 методов `ApplyPatchToolTest` прошли в локальном изолированном запуске на JDK 21 с JUnit/API-заглушками. Это не заменяет Maven/JUnit запуск в проекте.
+- Ожидаемый полный suite: 245 тестов, 0 failures, 0 errors, 1 skipped. Требуется пользовательский `mvn clean test` на Java 25 и ручная проверка в Windows workspace.
+- Версия остаётся `1.6.0`; GitHub не изменялся.
 
 ---
 

@@ -178,12 +178,11 @@ class TaskManagerTest {
     }
 
     private static FakeChatClient clientWithResearchAndPlan() {
-        FakeChatClient client = new FakeChatClient(
+        return new FakeChatClient(
                 toolCallResponse("list_directory", Map.of("path", ".")),
                 finalResponse("The workspace is a Maven project with src/main and src/test."),
                 planResponse()
         );
-        return client;
     }
 
     private static List<TaskState> states(List<ApplicationEvent> events) {

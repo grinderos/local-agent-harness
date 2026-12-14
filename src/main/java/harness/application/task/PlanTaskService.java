@@ -1,6 +1,5 @@
 package harness.application.task;
 
-import harness.agent.Agent;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
