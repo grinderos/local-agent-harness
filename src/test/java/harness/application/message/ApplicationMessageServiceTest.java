@@ -96,10 +96,7 @@ class ApplicationMessageServiceTest {
         client.addResponse(ChatMessage.assistant("Implemented health endpoint"));
         ChatSession session = createSession(RunMode.AGENT);
 
-        SessionMessageResult result = createService(request -> {
-            approvalRequests.add(request);
-            return true;
-        }).sendMessage(session.id(), TASK);
+        SessionMessageResult result = createService(_ -> true).sendMessage(session.id(), TASK);
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(RunMode.AGENT, result.mode());
@@ -118,10 +115,7 @@ class ApplicationMessageServiceTest {
         client.addPlanResponse();
         ChatSession session = createSession(RunMode.AGENT);
 
-        SessionMessageResult result = createService(request -> {
-            approvalRequests.add(request);
-            return false;
-        }).sendMessage(session.id(), TASK);
+        SessionMessageResult result = createService(_ -> false).sendMessage(session.id(), TASK);
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(SessionMessageResult.Status.PLAN_REJECTED, result.status());
@@ -141,20 +135,22 @@ class ApplicationMessageServiceTest {
         PlanTaskService planTaskService = new PlanTaskService(provider);
         CommandExecutor commandExecutor = (_, _, _) ->
                 new CommandExecutor.Result(0, "BUILD SUCCESS", false, false);
+
+        // Record each request at the boundary once. The supplied handler only decides
+        // whether to approve; it must not record into the same list a second time.
+        ApprovalHandler recordingApprovalHandler = request -> {
+            approvalRequests.add(request);
+            return approvalHandler.requestApproval(request);
+        };
+
         WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
                 commandExecutor,
-                request -> {
-                    approvalRequests.add(request);
-                    return approvalHandler.requestApproval(request);
-                }
+                recordingApprovalHandler
         );
         AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(
                 provider,
                 registryFactory,
-                request -> {
-                    approvalRequests.add(request);
-                    return approvalHandler.requestApproval(request);
-                },
+                recordingApprovalHandler,
                 5
         );
         return new ApplicationMessageService(sessionService, chatService, planTaskService, agentFactory);

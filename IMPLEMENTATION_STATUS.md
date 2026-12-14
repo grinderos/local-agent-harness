@@ -15,11 +15,11 @@
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
 | База разработки | `develop` |
-| Рабочая ветка следующего этапа | `feature/console-frontend` |
-| HEAD обеих веток при проверке | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
-| Последний merge | PR #9 — `feature/application-layer` → `develop` |
-| Версия проекта в базовой ветке | `1.5.0` |
-| Версия в текущем наборе | `1.5.1` |
+| Рабочая ветка | `feature/console-frontend` |
+| HEAD базы | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
+| HEAD с первоначальным Stage 3B | `7197ddc1b176c1424f85d5011a5c52a647c47cd6` |
+| Версия до hotfix | `1.5.1` |
+| Версия в hotfix | `1.5.2` |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
@@ -27,14 +27,13 @@
 
 ### Последний результат Maven, сообщённый пользователем
 
-Проверка Console Frontend 3A после применения в проект:
+После применения первоначального Stage 3B пользователь сообщил три падающие проверки:
 
-```text
-Tests run: 211, Failures: 0, Errors: 0, Skipped: 1
-BUILD SUCCESS
-```
+- `ConsoleApplicationTest.shouldCreateNewSessionWithRequestedModeAndCopySettings`: ожидался `PLAN`, фактически первым в списке оказался `CHAT`.
+- `ApplicationMessageServiceTest.shouldRouteAgentModeThroughPlanApprovalAndExecution`: ожидался один записанный approval request, тестовый helper записал два.
+- `ApplicationMessageServiceTest.shouldPersistPlanButNeverStartAgentWhenApprovalIsRejected`: аналогичный двойной учёт approval request.
 
-Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Результат сообщил пользователь; независимый Maven-прогон в рамках подготовки следующего набора не выполнялся.
+Полный итоговый summary Maven для этого прогона пользователь не сообщал. Исправления в этом hotfix подготовлены, Maven в среде подготовки не запускался.
 
 ---
 
@@ -46,36 +45,33 @@ BUILD SUCCESS
 | API клиентов | `ChatClient`, Ollama и PolyStrata | DONE |
 | Конфигурация | `AppConfig`, `ModelProvider`, `ModelSettings` | DONE — базовый вариант |
 | Создание клиентов | `ChatClientFactory`, `ChatClientProvider`; API key только через env reference | DONE |
-| Tool Calling | DTO запросов/ответов, function/tool definitions, tool calls | DONE |
-| Agent Loop | Многошаговый цикл с лимитом итераций | DONE — базовый вариант |
-| Tool Registry | Регистрация, policy-aware definitions и dispatch | DONE |
-| Tool capabilities / ToolPolicy | CHAT / PLAN / AGENT; fail-closed классификация и проверка при dispatch | DONE — пользователь сообщил 184 passing tests |
-| Workspace | `WorkspacePathResolver` | DONE — базовый вариант |
-| Исследование проекта | list/read/search tools | DONE |
-| Изменение проекта | create/write/patch/delete tools | DONE — базовый вариант |
-| Maven и Git | Разрешённые Maven goals, Git status/diff | DONE |
+| Tool Calling / Agent Loop | Tool DTO, Registry, loop с лимитом итераций | DONE — базовый вариант |
+| Tool capabilities / ToolPolicy | CHAT / PLAN / AGENT; fail-closed классификация и dispatch checks | DONE — пользователь сообщил 184 passing tests |
+| Workspace tools | list/read/search/create/write/patch/delete, Git status/diff, Maven | DONE — базовый вариант |
 | Approval | Общий `ApprovalHandler`, Console adapter, подтверждение delete/Maven | DONE — пользователь сообщил 197 passing tests |
-| Plan approval | `AgentTaskService`: Planner → approval → Agent только при одобрении | DONE — пользователь сообщил 202 passing tests |
-| Сессии | `ChatSession`, `SessionRepository`, in-memory repository, `SessionService` | DONE — в пределах текущей сессии процесса |
+| Plan approval | Planner → approval → Agent только при одобрении | DONE — пользователь сообщил 202 passing tests |
+| Сессии | `ChatSession`, `SessionRepository`, in-memory repository, `SessionService` | DONE — in-memory вариант |
 | CHAT application workflow | `ChatService`, история user/assistant, события | DONE |
-| Console REPL 3A | `/help`, `/new`, `/sessions`, `/use`, `/repo`, `/model`, `/exit`; CHAT | DONE — smoke test и 211 passing tests сообщены пользователем |
-| Console composition | `Main` запускает REPL через Application Layer | DONE — базовый bootstrap |
+| Console REPL 3A | `/help`, `/new`, `/sessions`, `/use`, `/repo`, `/model`, `/exit`; CHAT | DONE — пользователь сообщил 211 passing tests и ручную проверку |
+| Console mode routing 3B | `ApplicationMessageService`, PLAN и AGENT use cases, workspace-specific registry | Реализация подготовлена в ветке, требует успешной повторной проверки |
 
 ---
 
-## 3. Частично реализовано / требует переработки
+## 3. Исправления текущего hotfix
 
-| Область | Текущее состояние | Что требуется |
+| Файл | Изменение | Назначение |
 |---|---|---|
-| Этап 1 целиком | Конфигурация, сессии, CHAT application flow и REPL интегрированы | Смену режима и остальные workflows подключить через Application Layer (текущий набор) |
-| PLAN | План создаётся через `submit_plan`, без инструментов и side effects | Добавить read-only workspace research loop на этапе 4 |
-| AGENT | План → подтверждение → Agent; история выполнения сохраняется только итоговым сообщением | TaskManager, состояния, события, контекст и подробная task history на этапе 4–5 |
-| RunMode | Значения CHAT / PLAN / AGENT есть; полноценный router подготовлен в текущем наборе | Применить и проверить маршрутизацию |
-| TaskPlanner | Создаёт структурированный план, не исследует workspace | Добавить read-only research до submit_plan |
-| Agent history | `Agent.run()` хранит сообщения локально в пределах одного запуска | Управляемая task history / context manager |
-| Model generation parameters | Endpoint/model/timeouts конфигурируются; generation params не вынесены | Provider-specific model profile |
-| Session immutability | Список сообщений копируется неглубоко | Глубокая неизменяемость вложенных DTO перед persistence |
-| Debug output | Agent/Planner пишут диагностику напрямую в stdout | Разделить пользовательский вывод и структурированное логирование |
+| `InMemorySessionRepository.java` | При `save` существующая запись удаляется и добавляется в конец; `findAll` возвращает обратный порядок | Детерминированный порядок последнего сохранения даже при одинаковом `Instant` |
+| `InMemorySessionRepositoryTest.java` | Добавлена проверка одинаковых timestamps и перемещения записи после повторного save | Регрессионная проверка Windows clock-resolution edge case |
+| `ConsoleApplicationTest.java` | Fake provider резолвит клиента через `ModelSettings`; добавлен тест выбора Ollama fake после `/model ollama` | Проверка реального контракта provider selection, а не постоянного возврата одного клиента |
+| `ApplicationMessageServiceTest.java` | Approval request записывается один раз в общей recording-обёртке; decision handler не дублирует запись | Устранение двойного учёта в тестах, без изменения production approval flow |
+| `pom.xml` | Версия `1.5.1` → `1.5.2` | Patch version для исправления Stage 3B |
+
+### Причины сбоев
+
+1. `PLAN` не терялся при создании сессии. Порядок `findAll()` зависел от `Instant`; при одинаковом времени стабильная сортировка сохраняла порядок вставки, поэтому старый CHAT мог оказаться первым. Теперь порядок основан на последнем сохранении snapshots.
+2. В production `Main` используется `ChatClientFactory`, который принимает `ModelSettings` и создаёт клиент нужного provider. Ошибка находилась в тестовом helper (`settings -> chatClient`), игнорировавшем аргумент. Теперь fake clients выбираются по `ModelSettings`.
+3. Два падения `approvalRequests.size()` были вызваны тестовым helper, который записывал request в список и затем вызывал вложенный handler, записывавший тот же объект повторно. Production callback исполнялся один раз.
 
 ---
 
@@ -83,13 +79,11 @@ BUILD SUCCESS
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| Mode-aware application message router | Подготовлен в текущем наборе; ожидает Maven-проверки | 3B |
-| `/mode chat|plan|agent` и `/new [mode]` | Подготовлены в текущем наборе; ожидают Maven-проверки | 3B |
-| Workspace-specific Agent factory | Подготовлена; Agent registry строится для workspace/model текущей сессии | 3B |
+| Повторная Maven-проверка Stage 3B + hotfix | Ожидается | 3B |
 | Read-only исследование проекта в PLAN | NOT STARTED | 4 |
-| Отделение planning research loop и execution loop | NOT STARTED | 4 |
+| Разделение planning research loop и execution loop | NOT STARTED | 4 |
 | Task Manager и конечный автомат задачи | NOT STARTED | 4 |
-| Сохранение плана, approval и итога Agent в сессии | Базовая фиксация сообщений подготовлена в текущем наборе | 3B / 4 |
+| Управляемая task history / task context | NOT STARTED | 4–5 |
 | Context manager / ограничение истории и tool outputs | NOT STARTED | 5 |
 | Task budget, cancellation, повторные tool calls | NOT STARTED | 5 |
 | End-to-end тесты полного AGENT workflow | PARTIAL — unit workflow одобрения реализован; интеграционный сценарий необходим | 5–6 |
@@ -98,7 +92,7 @@ BUILD SUCCESS
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
 | `jpackage` Windows distribution | NOT STARTED | 9 |
 
-Этап 2 отмечен DONE по проверенным критериям. Этап 3A (чатовый REPL) пользователь применил, запустил и проверил. Этап 3B подготовлен в ветку `feature/console-frontend` и ожидает применения/проверки. Этап 1 остаётся PARTIAL до подключения mode-aware workflows и завершения прикладных сценариев.
+**Этап 3B пока не закрыт.** Он будет принят после успешного `mvn clean test` на Java 25 и ручного smoke test трёх режимов. Этап 4 до этого не начинаем.
 
 ---
 
@@ -118,48 +112,44 @@ BUILD SUCCESS
 - [ ] Долгие операции можно отменить.
 - [ ] Пользователь может просмотреть diff и итоговый отчёт перед принятием изменений.
 
-Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического сценария. Наличие отдельных компонентов не означает автоматического прохождения Gate.
+Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического сценария.
 
 ---
 
 ## 6. История изменений журнала
 
-### 2026-12-14 — Application Layer и конфигурация
+### 2026-12-14 — Application Layer и Tool Policy
 
-- Добавлены `AppConfig`, `ModelProvider`, `ModelSettings`, `ChatClientFactory`, `ChatClientProvider`.
-- Добавлены сессии, in-memory repository, `SessionService`, `ChatService` и CHAT events.
-- Пользователь сообщил 175 тестов, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
-
-### 2026-12-14 — Tool capabilities и политики
-
-- Добавлены `ToolCapability`, `ToolPolicy`, `ToolPermissionDeniedException`.
-- `ToolRegistry` фильтрует definitions и повторно проверяет capability при dispatch.
-- Пользователь сообщил 184 теста, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
+- Добавлены конфигурация, сессии, Application Layer, capabilities и ToolPolicy.
+- Пользователь сообщил 175, 184, 197 и 202 теста на соответствующих этапах; во всех указанных результатах 0 failures, 0 errors и один skipped.
 
 ### 2026-12-14 — Approval и подтверждение плана
 
-- Введён общий `ApprovalHandler`; DeleteFileTool и MavenTool запрашивают подтверждение.
+- Добавлен общий `ApprovalHandler`; DeleteFileTool и MavenTool запрашивают подтверждение.
 - Добавлен `AgentTaskService` с цепочкой Planner → approval → Agent.
-- Пользователь сообщил 197 и затем 202 теста, без failures/errors, один skipped.
+- Пользователь сообщил 202 теста, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
 
 ### 2026-12-14 — Console Frontend 3A
 
 - Добавлен REPL и управление сессиями, workspace, provider/model.
 - CHAT работает через `ChatService`, история сохраняется в сессии.
 - `Main` стал bootstrap для Console.
-- Пользователь проверил несколько команд вручную и сообщил `211 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
-- Версия проекта поднята пользователем до `1.5.0`; изменения объединены в `develop` через PR #9.
+- Пользователь сообщил 211 тестов, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS; выполнил ручную проверку.
+- Версия поднята пользователем до `1.5.0`; изменения объединены в `develop` через PR #9.
 
-### 2026-12-14 — Подготовлен mode-aware Console workflow 3B
+### 2026-12-14 — Console Modes 3B (первый прогон выявил проблемы)
 
-- Добавлены `ApplicationMessageService` и `SessionMessageResult` для маршрутизации по RunMode; добавлены проверки маршрутизации CHAT/PLAN/AGENT и сборки registry.
-- PLAN создаёт план без изменений; исследование workspace пока не выполняется и запланировано на этап 4.
-- AGENT получает model settings и workspace конкретной сессии, затем запрашивает одобрение плана перед Agent execution.
-- Добавлены `PlanTaskService`, `AgentTaskServiceFactory`, `WorkspaceToolRegistryFactory`.
-- Добавлены `/mode <chat|plan|agent>` и `/new [mode]`.
-- В истории сессии сохраняются запрос пользователя и итог PLAN/AGENT; внутренний Agent context остаётся локальным.
-- База набора: `develop` / `feature/console-frontend`, HEAD `16ea64eb56c846b89f7a600a757515a1dafa83d9`, Java 25, version 1.5.0; набор поднимает версию до 1.5.1.
-- Maven-результат нового набора ожидается от пользователя; ориентировочное число тестов — 223 (211 базовых + 12 добавленных/расширенных).
+- В ветке `feature/console-frontend` добавлены `ApplicationMessageService`, `SessionMessageResult`, `PlanTaskService`, `AgentTaskServiceFactory`, `WorkspaceToolRegistryFactory`, `/mode` и `/new [mode]`.
+- Пользователь сообщил о трёх failing assertions: порядок получения новых сессий и двойной учёт approval requests в двух unit tests.
+- Ошибки локализованы: неоднозначный tie-break при равном `Instant` и повторная запись одного approval request в тестовом helper.
+
+### 2026-12-14 — Подготовлен Stage 3B hotfix (ожидает Maven-проверки)
+
+- `InMemorySessionRepository` теперь ранжирует snapshots по последнему факту сохранения, включая равные timestamps.
+- `ConsoleApplicationTest` выбирает FakeChatClient по `ModelSettings`, добавлен тест provider resolution после `/model ollama`.
+- `ApplicationMessageServiceTest` использует одну recording-обёртку и больше не считает один approval request дважды.
+- Версия в пакете: `1.5.2`; база: HEAD `7197ddc1b176c1424f85d5011a5c52a647c47cd6`.
+- Добавлены два регрессионных теста. Ожидаемое количество suite — около 225 тестов; Maven-результат ещё не получен.
 
 ---
 

@@ -32,6 +32,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -39,7 +40,6 @@ import java.util.Scanner;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,6 +50,7 @@ class ConsoleApplicationTest {
 
     private SessionService sessionService;
     private FakeChatClient chatClient;
+    private final Map<ModelSettings, FakeChatClient> clientsBySettings = new HashMap<>();
     private ByteArrayOutputStream output;
 
     @BeforeEach
@@ -57,6 +58,7 @@ class ConsoleApplicationTest {
         AppConfig config = AppConfig.fromEnvironment(Map.of(), temporaryDirectory);
         sessionService = new SessionService(new InMemorySessionRepository(), config);
         chatClient = new FakeChatClient();
+        clientsBySettings.clear();
         output = new ByteArrayOutputStream();
     }
 
@@ -124,6 +126,19 @@ class ConsoleApplicationTest {
         assertEquals(ModelProvider.OLLAMA, session.modelSettings().provider());
         assertEquals("custom-model", session.modelSettings().model());
         assertTrue(outputText().contains("Model changed: provider=ollama, model=custom-model"));
+    }
+
+    @Test
+    void shouldUseChatClientResolvedForActiveSessionModelSettings() {
+        FakeChatClient ollamaClient = new FakeChatClient();
+        ollamaClient.addResponse(ChatMessage.assistant("Response from Ollama client"));
+        clientsBySettings.put(ModelSettings.defaultsFor(ModelProvider.OLLAMA), ollamaClient);
+
+        runConsole("/model ollama\nPing\n/exit\n");
+
+        assertEquals(1, ollamaClient.requestCount);
+        assertEquals(0, chatClient.requestCount);
+        assertTrue(outputText().contains("Response from Ollama client"));
     }
 
     @Test
@@ -211,7 +226,7 @@ class ConsoleApplicationTest {
         Scanner scanner = new Scanner(input);
         PrintStream printStream = new PrintStream(output, true, StandardCharsets.UTF_8);
         ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, printStream);
-        ChatClientProvider provider = _ -> chatClient;
+        ChatClientProvider provider = settings -> clientsBySettings.getOrDefault(settings, chatClient);
         ChatService chatService = new ChatService(sessionService, provider);
         PlanTaskService planTaskService = new PlanTaskService(provider);
         CommandExecutor commandExecutor = (_, _, _) ->
