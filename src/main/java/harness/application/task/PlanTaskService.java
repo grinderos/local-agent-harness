@@ -13,21 +13,36 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/** Creates a read-only plan for a PLAN session. It does not execute project tools. */
-public class PlanTaskService {
+/**
+ * Runs the read-only research and planning phases for PLAN and AGENT tasks.
+ */
+public final class PlanTaskService {
 
     private final ChatClientProvider chatClientProvider;
+    private final WorkspaceResearchService workspaceResearchService;
     private final ConcurrentMap<ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
-    public PlanTaskService(ChatClientProvider chatClientProvider) {
+    public PlanTaskService(
+            ChatClientProvider chatClientProvider,
+            WorkspaceResearchService workspaceResearchService
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
+        this.workspaceResearchService = Objects.requireNonNull(
+                workspaceResearchService,
+                "Workspace research service must not be null"
+        );
     }
 
-    public AgentPlan createPlan(ChatSession session, String userTask) throws IOException {
+    public WorkspaceResearchResult researchWorkspace(ChatSession session, String userTask) throws IOException {
+        return workspaceResearchService.research(session, userTask);
+    }
+
+    public AgentPlan createPlan(ChatSession session, String userTask, WorkspaceResearchResult research) throws IOException {
         Objects.requireNonNull(session, "Session must not be null");
-        if (session.mode() != RunMode.PLAN) {
-            throw new IllegalArgumentException("PlanTaskService requires a PLAN session");
+        if (session.mode() != RunMode.PLAN && session.mode() != RunMode.AGENT) {
+            throw new IllegalArgumentException("Planning requires a PLAN or AGENT session");
         }
+        Objects.requireNonNull(research, "Workspace research result must not be null");
         if (userTask == null || userTask.isBlank()) {
             throw new IllegalArgumentException("User task must not be empty");
         }
@@ -39,6 +54,14 @@ public class PlanTaskService {
                         "Chat client provider returned null"
                 )
         );
-        return new TaskPlanner(client, client.model()).createPlan(userTask);
+        return new TaskPlanner(client, client.model()).createPlan(userTask, research.summary());
+    }
+
+    /**
+     * Convenience entry point that always researches the workspace before planning.
+     */
+    public AgentPlan createPlan(ChatSession session, String userTask) throws IOException {
+        WorkspaceResearchResult research = researchWorkspace(session, userTask);
+        return createPlan(session, userTask, research);
     }
 }

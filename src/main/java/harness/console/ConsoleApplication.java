@@ -35,9 +35,9 @@ public final class ConsoleApplication {
               /exit                         Exit the application
 
             Send a message by entering text without a leading '/'.
-            CHAT sends a normal multi-turn conversation. PLAN creates a plan without modifying files;
-            workspace research will be added in the next planning stage. AGENT asks for plan approval
-            before the model can use project tools.
+            CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
+            and creates a plan without modifying files or running builds. AGENT researches the workspace,
+            asks for plan approval, and only then starts implementation with the permitted tools.
             """;
 
     private final Scanner input;

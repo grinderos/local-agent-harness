@@ -44,11 +44,21 @@ public class Agent {
 
     /** Runs the agent for a user task. */
     public String run(String userMessage) throws IOException {
-        return run(userMessage, null);
+        return runWithResult(userMessage, null).response();
     }
 
     /** Runs the agent with an optional pre-generated plan. */
     public String run(String userMessage, AgentPlan plan) throws IOException {
+        return runWithResult(userMessage, plan).response();
+    }
+
+    /** Runs the agent and returns successful tool dispatches for workflow-level verification. */
+    public AgentRunResult runWithResult(String userMessage) throws IOException {
+        return runWithResult(userMessage, null);
+    }
+
+    /** Runs the agent with an optional plan and returns successful tool dispatches. */
+    public AgentRunResult runWithResult(String userMessage, AgentPlan plan) throws IOException {
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
         }
@@ -72,26 +82,41 @@ public class Agent {
         System.out.println("\nRequest to agent:\n'''\n" + initialMessage + "\n'''");
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.user(initialMessage));
+        List<String> executedToolNames = new ArrayList<>();
 
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
             System.out.printf("Agent iteration: %d/%d%n", iteration, maxIterations);
 
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
             ChatMessage assistantMessage = client.chat(request).message();
+            if (assistantMessage == null) {
+                throw new IOException("Agent received an empty assistant message");
+            }
             messages.add(assistantMessage);
 
             List<ToolCall> toolCalls = assistantMessage.toolCalls();
             if (toolCalls == null || toolCalls.isEmpty()) {
-                return assistantMessage.content();
+                return new AgentRunResult(
+                        assistantMessage.content() == null ? "" : assistantMessage.content(),
+                        executedToolNames,
+                        true
+                );
             }
 
             if (iteration == maxIterations) {
-                return "Agent stopped: maximum number of iterations reached before executing the requested tools.";
+                return new AgentRunResult(
+                        "Agent stopped: maximum number of iterations reached before executing the requested tools.",
+                        executedToolNames,
+                        false
+                );
             }
 
             for (ToolCall toolCall : toolCalls) {
-                String result = executeToolCall(toolCall);
-                messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), result));
+                ToolExecution execution = executeToolCall(toolCall);
+                if (execution.dispatchedSuccessfully()) {
+                    executedToolNames.add(toolCall.function().name());
+                }
+                messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), execution.result()));
             }
             System.out.println();
         }
@@ -99,7 +124,7 @@ public class Agent {
         throw new IllegalStateException("Agent finished unexpectedly");
     }
 
-    private String executeToolCall(ToolCall toolCall) {
+    private ToolExecution executeToolCall(ToolCall toolCall) {
         if (toolCall == null || toolCall.function() == null) {
             throw new IllegalArgumentException("Invalid tool call received from LLM");
         }
@@ -113,12 +138,15 @@ public class Agent {
             System.out.printf("Executing tool: id=%s, name=%s, arguments=%s%n",
                     toolCall.id(), function.name(), function.arguments());
 
-            return toolRegistry.execute(toolCall, toolPolicy);
+            return new ToolExecution(toolRegistry.execute(toolCall, toolPolicy), true);
         } catch (RuntimeException exception) {
             String errorMessage = exception.getMessage() != null
                     ? exception.getMessage()
                     : exception.getClass().getSimpleName();
-            return "Tool execution failed: " + errorMessage;
+            return new ToolExecution("Tool execution failed: " + errorMessage, false);
         }
+    }
+
+    private record ToolExecution(String result, boolean dispatchedSuccessfully) {
     }
 }

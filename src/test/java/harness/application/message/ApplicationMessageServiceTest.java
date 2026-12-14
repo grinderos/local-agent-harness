@@ -3,11 +3,14 @@ package harness.application.message;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.approval.ApprovalHandler;
+import harness.application.approval.ApprovalRequest;
 import harness.application.chat.ChatService;
 import harness.application.session.ChatSession;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
 import harness.application.task.PlanTaskService;
+import harness.application.task.TaskManager;
+import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
@@ -19,6 +22,7 @@ import harness.model.ChatResponse;
 import harness.model.FunctionCall;
 import harness.model.ToolCall;
 import harness.persistence.session.InMemorySessionRepository;
+import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,8 @@ import java.util.Map;
 import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApplicationMessageServiceTest {
@@ -45,7 +51,7 @@ class ApplicationMessageServiceTest {
 
     private SessionService sessionService;
     private FakeChatClient client;
-    private List<harness.application.approval.ApprovalRequest> approvalRequests;
+    private List<ApprovalRequest> approvalRequests;
 
     @BeforeEach
     void setUp() {
@@ -57,10 +63,10 @@ class ApplicationMessageServiceTest {
 
     @Test
     void shouldRouteChatMessagesThroughChatServiceAndPersistConversation() throws IOException {
-        client.addResponse(ChatMessage.assistant("Hello"));
+        client.addResponse(finalResponse("Hello"));
         ChatSession session = createSession(RunMode.CHAT);
 
-        SessionMessageResult result = createService(_ -> true).sendMessage(session.id(), "Hi");
+        SessionMessageResult result = createService(request -> true).sendMessage(session.id(), "Hi");
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(RunMode.CHAT, result.mode());
@@ -71,89 +77,142 @@ class ApplicationMessageServiceTest {
     }
 
     @Test
-    void shouldRoutePlanModeToPlannerWithoutProjectToolsOrSideEffects() throws IOException {
-        client.addPlanResponse();
+    void shouldResearchWorkspaceAndBuildPlanInPlanModeWithoutApprovalOrSideEffects() throws IOException {
+        addResearchAndPlanResponses();
         ChatSession session = createSession(RunMode.PLAN);
 
-        SessionMessageResult result = createService(_ -> true).sendMessage(session.id(), TASK);
+        SessionMessageResult result = createService(request -> true).sendMessage(session.id(), TASK);
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(RunMode.PLAN, result.mode());
         assertEquals(SessionMessageResult.Status.COMPLETED, result.status());
-        assertTrue(result.content().contains("Inspect the project structure"));
-        assertTrue(result.content().contains("does not inspect workspace files yet"));
+        assertTrue(result.content().contains("Observed project: Maven"));
+        assertTrue(result.content().contains("Use existing controller conventions"));
         assertEquals(2, updated.messages().size());
         assertEquals("user", updated.messages().get(0).role());
         assertEquals("assistant", updated.messages().get(1).role());
-        assertEquals(List.of("submit_plan"), client.requests.getFirst().tools().stream()
+        assertTrue(client.requests.getFirst().tools().stream()
+                .anyMatch(tool -> tool.function().name().equals("list_directory")));
+        List<String> researchTools = client.requests.getFirst().tools().stream()
+                .map(tool -> tool.function().name()).toList();
+        assertFalse(researchTools.contains("write_file"));
+        assertFalse(researchTools.contains("delete_file"));
+        assertFalse(researchTools.contains("maven"));
+        assertEquals(List.of("submit_plan"), client.requests.get(2).tools().stream()
                 .map(tool -> tool.function().name()).toList());
         assertTrue(approvalRequests.isEmpty());
     }
 
     @Test
-    void shouldRouteAgentModeThroughPlanApprovalAndExecution() throws IOException {
-        client.addPlanResponse();
-        client.addResponse(ChatMessage.assistant("Implemented health endpoint"));
+    void shouldRouteAgentThroughResearchPlanApprovalAndExecution() throws IOException {
+        addResearchAndPlanResponses();
+        client.addResponse(finalResponse("Implemented health endpoint"));
         ChatSession session = createSession(RunMode.AGENT);
 
-        SessionMessageResult result = createService(_ -> true).sendMessage(session.id(), TASK);
+        SessionMessageResult result = createService(request -> true).sendMessage(session.id(), TASK);
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(RunMode.AGENT, result.mode());
         assertEquals(SessionMessageResult.Status.COMPLETED, result.status());
+        assertTrue(result.content().contains("Workspace research"));
         assertTrue(result.content().contains("Approved plan:"));
         assertTrue(result.content().contains("Implemented health endpoint"));
         assertEquals(2, updated.messages().size());
         assertEquals(1, approvalRequests.size());
         assertEquals("EXECUTE_PLAN", approvalRequests.getFirst().type().name());
-        assertEquals(2, client.requests.size());
-        assertEquals("list_directory", client.requests.get(1).tools().getFirst().function().name());
+        assertEquals(4, client.requests.size());
+        List<String> executionTools = client.requests.get(3).tools().stream()
+                .map(tool -> tool.function().name()).toList();
+        assertTrue(executionTools.contains("write_file"));
     }
 
     @Test
-    void shouldPersistPlanButNeverStartAgentWhenApprovalIsRejected() throws IOException {
-        client.addPlanResponse();
+    void shouldPersistResearchAndPlanButNeverStartAgentWhenApprovalIsRejected() throws IOException {
+        addResearchAndPlanResponses();
         ChatSession session = createSession(RunMode.AGENT);
 
-        SessionMessageResult result = createService(_ -> false).sendMessage(session.id(), TASK);
+        SessionMessageResult result = createService(request -> false).sendMessage(session.id(), TASK);
 
         ChatSession updated = sessionService.getSession(session.id());
         assertEquals(SessionMessageResult.Status.PLAN_REJECTED, result.status());
         assertTrue(result.content().contains("Agent execution was not started"));
+        assertTrue(result.content().contains("Observed project: Maven"));
         assertEquals(2, updated.messages().size());
-        assertEquals(1, client.requests.size(), "Only the planner request should reach the model");
+        assertEquals(3, client.requests.size(), "Only research and planning requests should reach the model");
         assertEquals(1, approvalRequests.size());
+    }
+
+    @Test
+    void shouldPersistTaskFailureInSessionHistoryWhenResearchCannotInspectWorkspace() {
+        client.addResponse(finalResponse("I cannot inspect the workspace with the available information."));
+        ChatSession session = createSession(RunMode.PLAN);
+
+        assertThrows(IOException.class,
+                () -> createService(request -> true).sendMessage(session.id(), TASK));
+
+        ChatSession updated = sessionService.getSession(session.id());
+        assertEquals(2, updated.messages().size());
+        assertEquals("user", updated.messages().getFirst().role());
+        assertEquals("assistant", updated.messages().getLast().role());
+        assertTrue(updated.messages().getLast().content().startsWith("Task failed:"));
+        assertTrue(approvalRequests.isEmpty());
     }
 
     private ChatSession createSession(RunMode mode) {
         return sessionService.createSession(mode, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA));
     }
 
-    private ApplicationMessageService createService(ApprovalHandler approvalHandler) {
-        ChatClientProvider provider = _ -> client;
+    private ApplicationMessageService createService(ApprovalHandler decisionHandler) {
+        ChatClientProvider provider = settings -> client;
         ChatService chatService = new ChatService(sessionService, provider);
-        PlanTaskService planTaskService = new PlanTaskService(provider);
-        CommandExecutor commandExecutor = (_, _, _) ->
+        CommandExecutor commandExecutor = (command, directory, timeout) ->
                 new CommandExecutor.Result(0, "BUILD SUCCESS", false, false);
-
-        // Record each request at the boundary once. The supplied handler only decides
-        // whether to approve; it must not record into the same list a second time.
         ApprovalHandler recordingApprovalHandler = request -> {
             approvalRequests.add(request);
-            return approvalHandler.requestApproval(request);
+            return decisionHandler.requestApproval(request);
         };
-
         WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
                 commandExecutor,
                 recordingApprovalHandler
         );
+        WorkspaceResearchService researchService = new WorkspaceResearchService(provider, registryFactory, 5);
+        PlanTaskService planTaskService = new PlanTaskService(provider, researchService);
         AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(
                 provider,
                 registryFactory,
-                recordingApprovalHandler,
                 5
         );
-        return new ApplicationMessageService(sessionService, chatService, planTaskService, agentFactory);
+        TaskManager taskManager = new TaskManager(
+                planTaskService,
+                agentFactory,
+                recordingApprovalHandler,
+                new InMemoryTaskRepository()
+        );
+        return new ApplicationMessageService(sessionService, chatService, taskManager);
+    }
+
+    private void addResearchAndPlanResponses() {
+        client.addResponse(toolCallResponse("list_directory", Map.of("path", ".")));
+        client.addResponse(finalResponse("Observed project: Maven application with src/main and src/test."));
+        client.addResponse(planResponse("Use existing controller conventions"));
+    }
+
+    private static ChatResponse toolCallResponse(String name, Map<String, Object> arguments) {
+        ToolCall call = new ToolCall("research-call", new FunctionCall(0, name, arguments));
+        return new ChatResponse(MODEL,
+                new ChatMessage("assistant", null, null, null, null, List.of(call)), true);
+    }
+
+    private static ChatResponse planResponse(String description) {
+        ToolCall call = new ToolCall("plan-call", new FunctionCall(0, "submit_plan", Map.of(
+                "steps", List.of(Map.of("id", 1, "description", description))
+        )));
+        return new ChatResponse(MODEL,
+                new ChatMessage("assistant", null, null, null, null, List.of(call)), true);
+    }
+
+    private static ChatResponse finalResponse(String content) {
+        return new ChatResponse(MODEL, ChatMessage.assistant(content), true);
     }
 
     private static final class FakeChatClient implements ChatClient {
@@ -161,16 +220,8 @@ class ApplicationMessageServiceTest {
         private final Queue<ChatResponse> responses = new ArrayDeque<>();
         private final List<ChatRequest> requests = new ArrayList<>();
 
-        private void addResponse(ChatMessage message) {
-            responses.add(new ChatResponse(MODEL, message, true));
-        }
-
-        private void addPlanResponse() {
-            ToolCall call = new ToolCall("plan-call", new FunctionCall(0, "submit_plan", Map.of(
-                    "steps", List.of(Map.of("id", 1, "description", "Inspect the project structure"))
-            )));
-            responses.add(new ChatResponse(MODEL,
-                    new ChatMessage("assistant", null, null, null, null, List.of(call)), true));
+        private void addResponse(ChatResponse response) {
+            responses.add(response);
         }
 
         @Override

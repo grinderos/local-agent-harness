@@ -9,6 +9,8 @@ import harness.application.session.ChatSession;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
 import harness.application.task.PlanTaskService;
+import harness.application.task.TaskManager;
+import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
@@ -21,6 +23,7 @@ import harness.model.ChatResponse;
 import harness.model.FunctionCall;
 import harness.model.ToolCall;
 import harness.persistence.session.InMemorySessionRepository;
+import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,7 +77,7 @@ class ConsoleApplicationTest {
 
     @Test
     void shouldSendOrdinaryInputThroughChatServiceAndPersistBothMessages() {
-        chatClient.addResponse(ChatMessage.assistant("Hello from model"));
+        chatClient.addResponse(finalResponse("Hello from model"));
 
         runConsole("Hello\n/exit\n");
 
@@ -131,7 +134,7 @@ class ConsoleApplicationTest {
     @Test
     void shouldUseChatClientResolvedForActiveSessionModelSettings() {
         FakeChatClient ollamaClient = new FakeChatClient();
-        ollamaClient.addResponse(ChatMessage.assistant("Response from Ollama client"));
+        ollamaClient.addResponse(finalResponse("Response from Ollama client"));
         clientsBySettings.put(ModelSettings.defaultsFor(ModelProvider.OLLAMA), ollamaClient);
 
         runConsole("/model ollama\nPing\n/exit\n");
@@ -170,8 +173,8 @@ class ConsoleApplicationTest {
     }
 
     @Test
-    void shouldRoutePlanSessionMessageToPlannerAndPersistPlan() {
-        chatClient.addPlanResponse();
+    void shouldRoutePlanSessionMessageThroughWorkspaceResearchAndPlanner() {
+        addResearchAndPlanResponses(chatClient);
         sessionService.createSession(RunMode.PLAN, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
@@ -179,15 +182,15 @@ class ConsoleApplicationTest {
 
         ChatSession session = sessionService.getSessions().getFirst();
         assertEquals(2, session.messages().size());
-        assertTrue(session.messages().get(1).content().contains("Inspect the project structure"));
+        assertTrue(session.messages().get(1).content().contains("Observed project structure"));
         assertTrue(outputText().contains("PLAN result:"));
-        assertEquals(1, chatClient.requestCount);
+        assertEquals(3, chatClient.requestCount);
     }
 
     @Test
-    void shouldExecuteAgentOnlyAfterApproval() {
-        chatClient.addPlanResponse();
-        chatClient.addResponse(ChatMessage.assistant("Agent finished the task"));
+    void shouldExecuteAgentOnlyAfterResearchPlanAndApproval() {
+        addResearchAndPlanResponses(chatClient);
+        chatClient.addResponse(finalResponse("Agent finished the task"));
         sessionService.createSession(RunMode.AGENT, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
@@ -197,12 +200,12 @@ class ConsoleApplicationTest {
         assertEquals(2, session.messages().size());
         assertTrue(session.messages().get(1).content().contains("Agent finished the task"));
         assertTrue(outputText().contains("Type APPROVE"));
-        assertEquals(2, chatClient.requestCount);
+        assertEquals(4, chatClient.requestCount);
     }
 
     @Test
     void shouldNotRunAgentWhenPlanIsRejected() {
-        chatClient.addPlanResponse();
+        addResearchAndPlanResponses(chatClient);
         sessionService.createSession(RunMode.AGENT, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
@@ -211,7 +214,7 @@ class ConsoleApplicationTest {
         ChatSession session = sessionService.getSessions().getFirst();
         assertEquals(2, session.messages().size());
         assertTrue(session.messages().get(1).content().contains("Agent execution was not started"));
-        assertEquals(1, chatClient.requestCount);
+        assertEquals(3, chatClient.requestCount);
     }
 
     @Test
@@ -228,15 +231,21 @@ class ConsoleApplicationTest {
         ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, printStream);
         ChatClientProvider provider = settings -> clientsBySettings.getOrDefault(settings, chatClient);
         ChatService chatService = new ChatService(sessionService, provider);
-        PlanTaskService planTaskService = new PlanTaskService(provider);
-        CommandExecutor commandExecutor = (_, _, _) ->
+        CommandExecutor commandExecutor = (command, directory, timeout) ->
                 new CommandExecutor.Result(0, "BUILD SUCCESS", false, false);
-        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
+        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
+                commandExecutor, approvalHandler
+        );
+        WorkspaceResearchService researchService = new WorkspaceResearchService(provider, registryFactory, 5);
+        PlanTaskService planTaskService = new PlanTaskService(provider, researchService);
         AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(
-                provider, registryFactory, approvalHandler, 5
+                provider, registryFactory, 5
+        );
+        TaskManager taskManager = new TaskManager(
+                planTaskService, agentFactory, approvalHandler, new InMemoryTaskRepository()
         );
         ApplicationMessageService messageService = new ApplicationMessageService(
-                sessionService, chatService, planTaskService, agentFactory
+                sessionService, chatService, taskManager
         );
         ConsoleApplication application = new ConsoleApplication(
                 scanner, printStream, sessionService, messageService
@@ -244,8 +253,18 @@ class ConsoleApplicationTest {
         application.run();
     }
 
+    private static void addResearchAndPlanResponses(FakeChatClient client) {
+        client.addResearchToolCall();
+        client.addResponse(finalResponse("Observed project structure: Maven source and test directories are present."));
+        client.addPlanResponse();
+    }
+
     private String outputText() {
         return output.toString(StandardCharsets.UTF_8);
+    }
+
+    private static ChatResponse finalResponse(String content) {
+        return new ChatResponse("test-model", ChatMessage.assistant(content), true);
     }
 
     private static final class FakeChatClient implements ChatClient {
@@ -253,8 +272,14 @@ class ConsoleApplicationTest {
         private final Queue<ChatResponse> responses = new ArrayDeque<>();
         private int requestCount;
 
-        void addResponse(ChatMessage message) {
-            responses.add(new ChatResponse("test-model", message, true));
+        void addResponse(ChatResponse response) {
+            responses.add(response);
+        }
+
+        void addResearchToolCall() {
+            ToolCall call = new ToolCall("research-call", new FunctionCall(0, "list_directory", Map.of("path", ".")));
+            responses.add(new ChatResponse("test-model",
+                    new ChatMessage("assistant", null, null, null, null, List.of(call)), true));
         }
 
         void addPlanResponse() {
