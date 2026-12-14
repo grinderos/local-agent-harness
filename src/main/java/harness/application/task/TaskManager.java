@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.AgentRunResult;
 import harness.agent.planning.AgentPlan;
 import harness.application.approval.ApprovalHandler;
 import harness.application.approval.ApprovalRequest;
@@ -113,8 +114,13 @@ public final class TaskManager {
                 }
 
                 task = transition(task, TaskState.RUNNING, "Plan approved; Agent execution started");
-                String response = agentTaskServiceFactory.executeApprovedTask(session, userTask, research, plan);
-                task = save(task.withResponse(response == null ? "" : response));
+                AgentRunResult execution = agentTaskServiceFactory.executeApprovedTask(
+                        session, userTask, research, plan
+                );
+                if (!execution.completed()) {
+                    throw new IOException("Agent execution did not complete within the configured iteration limit");
+                }
+                task = save(task.withResponse(execution.response()));
                 return transition(task, TaskState.COMPLETED, "Agent task completed");
             } catch (IOException | RuntimeException exception) {
                 markFailed(task, exception);

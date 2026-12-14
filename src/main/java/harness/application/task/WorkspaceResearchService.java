@@ -2,6 +2,7 @@ package harness.application.task;
 
 import harness.agent.Agent;
 import harness.agent.AgentRunResult;
+import harness.agent.event.AgentExecutionListener;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.session.ChatSession;
@@ -27,6 +28,7 @@ public final class WorkspaceResearchService {
     private final ChatClientProvider chatClientProvider;
     private final WorkspaceToolRegistryFactory toolRegistryFactory;
     private final int maxIterations;
+    private final AgentExecutionListener executionListener;
     private final ConcurrentMap<harness.config.ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
     public WorkspaceResearchService(
@@ -34,12 +36,22 @@ public final class WorkspaceResearchService {
             WorkspaceToolRegistryFactory toolRegistryFactory,
             int maxIterations
     ) {
+        this(chatClientProvider, toolRegistryFactory, maxIterations, AgentExecutionListener.noOp());
+    }
+
+    public WorkspaceResearchService(
+            ChatClientProvider chatClientProvider,
+            WorkspaceToolRegistryFactory toolRegistryFactory,
+            int maxIterations,
+            AgentExecutionListener executionListener
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.toolRegistryFactory = Objects.requireNonNull(toolRegistryFactory, "Tool registry factory must not be null");
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("Max iterations must be greater than zero");
         }
         this.maxIterations = maxIterations;
+        this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
     }
 
     /**
@@ -68,7 +80,9 @@ public final class WorkspaceResearchService {
                 toolRegistryFactory.create(session.workspace()),
                 client.model(),
                 maxIterations,
-                ToolPolicy.forMode(RunMode.PLAN)
+                ToolPolicy.forMode(RunMode.PLAN),
+                session.id(),
+                executionListener
         );
 
         AgentRunResult run = researcher.runWithResult(buildResearchPrompt(session, userTask));

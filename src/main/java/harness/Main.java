@@ -12,8 +12,8 @@ import harness.application.task.TaskManager;
 import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.console.ConsoleApplication;
-import harness.console.event.ConsoleEventPublisher;
 import harness.console.approval.ConsoleApprovalHandler;
+import harness.console.event.ConsoleEventPublisher;
 import harness.execution.ProcessCommandExecutor;
 import harness.persistence.session.InMemorySessionRepository;
 import harness.persistence.task.InMemoryTaskRepository;
@@ -34,6 +34,7 @@ public final class Main {
 
         Scanner scanner = new Scanner(System.in);
         ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, System.out);
+        ConsoleEventPublisher eventPublisher = new ConsoleEventPublisher(System.out);
         ProcessCommandExecutor commandExecutor = new ProcessCommandExecutor();
         WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(
                 commandExecutor,
@@ -44,20 +45,22 @@ public final class Main {
         WorkspaceResearchService researchService = new WorkspaceResearchService(
                 chatClientProvider,
                 toolRegistryFactory,
-                appConfig.maxAgentIterations()
+                appConfig.maxAgentIterations(),
+                eventPublisher
         );
         PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService);
         AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
                 chatClientProvider,
                 toolRegistryFactory,
-                appConfig.maxAgentIterations()
+                appConfig.maxAgentIterations(),
+                eventPublisher
         );
         TaskManager taskManager = new TaskManager(
                 planTaskService,
                 agentTaskServiceFactory,
                 approvalHandler,
                 new InMemoryTaskRepository(),
-                new ConsoleEventPublisher(System.out)
+                eventPublisher
         );
         ApplicationMessageService messageService = new ApplicationMessageService(
                 sessionService,

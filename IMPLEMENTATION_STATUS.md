@@ -16,10 +16,9 @@
 | Репозиторий | `grinderos/local-agent-harness` |
 | Default branch | `develop` |
 | Рабочая ветка | `feature/console-frontend` |
-| Последний подтверждённый HEAD до hotfix | `f51fe853f0e7d6cd473e1754baa7686a5c329ef0` |
-| HEAD `develop` на момент проверки | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
-| Версия до Stage 4 | `1.5.2` |
-| Версия в текущем наборе | `1.6.0` |
+| Базовый HEAD для текущего hotfix | `d9c52bd7ebcb94270e7b9418a45acd891976453d` |
+| HEAD `develop` на момент последней проверки | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
+| Версия проекта | `1.6.0` — не изменять в рамках hotfix |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
@@ -27,14 +26,25 @@
 
 ### Последний результат Maven, сообщённый пользователем
 
-Пользователь применил Stage 4 на ветке `feature/console-frontend` и сообщил результат:
+Пользователь подтвердил после применения предыдущего hotfix:
 
 ```text
 Tests run: 238, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Результат относится к HEAD `f51fe853f0e7d6cd473e1754baa7686a5c329ef0`. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Автоматические тесты Stage 4 прошли; ручная проверка PLAN/AGENT workflow на реальном workspace ещё не выполнена. Текущий hotfix подготовлен поверх указанного HEAD и ожидает локального применения и повторного Maven-прогона.
+Результат относится к предыдущему состоянию ветки до текущего набора изменений. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Текущий hotfix ещё не применён пользователем и не проходил Maven-проверку.
+
+### Ручная проверка Stage 4, сообщённая пользователем
+
+На workspace `F:\AiProjects\java\order-service` выполнены следующие сценарии:
+
+- **PLAN:** Harness исследовал `KafkaSenderServiceImpl`, построил план на основании чтения файлов; пользователь отметил отсутствие Git diff.
+- **AGENT, отказ:** план по задаче об `EventSenderSchedulerImpl` был отклонён пользователем; задача перешла в `PLAN_REJECTED`, execution Agent не запускался.
+- **AGENT, одобрение:** выполнена задача по добавлению логирования в `OrderServiceImpl`. В логе видно подтверждение плана, изменение только `OrderServiceImpl.java`, запросы на подтверждение Maven compile и focused test.
+- Итоговое сообщение Agent сообщило `BUILD SUCCESS` для compile и 6 passing tests для `OrderControllerTest`. В приложенном trace нет полного stdout Maven-процессов, поэтому эти результаты зафиксированы именно как сообщение Agent, а не как независимо просмотренный build output.
+
+Основной пользовательский workflow PLAN → approval/rejection → AGENT execution проверен вручную. Отдельная отмена Maven/delete и восстановление после ошибки ещё не проверялись.
 
 ---
 
@@ -46,7 +56,7 @@ BUILD SUCCESS
 | API клиентов | `ChatClient`, Ollama и PolyStrata | DONE |
 | Конфигурация | `AppConfig`, `ModelProvider`, `ModelSettings`; настройки из environment | DONE — базовый вариант |
 | Создание клиентов | `ChatClientFactory`, `ChatClientProvider`; API key только через env reference | DONE |
-| Tool Calling / Agent Loop | Tool DTO, Registry, loop с лимитом итераций | DONE — базовый вариант |
+| Tool Calling / Agent Loop | Tool DTO, Registry, loop с лимитом итераций | DONE — базовый вариант; обработка incomplete результата в текущем hotfix |
 | Tool capabilities / ToolPolicy | CHAT / PLAN / AGENT; fail-closed классификация и проверки при dispatch | DONE — пользователь сообщил 184 passing tests |
 | Workspace tools | list/read/search/create/write/patch/delete, Git status/diff, Maven | DONE — базовый вариант |
 | Approval | Общий `ApprovalHandler`, Console adapter, подтверждение delete/Maven | DONE — пользователь сообщил 197 passing tests |
@@ -57,6 +67,8 @@ BUILD SUCCESS
 | Console Modes 3B | `/mode`, `/new [mode]`, маршрутизация CHAT / PLAN / AGENT, workspace-specific registry | DONE — пользователь сообщил 225 passing tests |
 | Порядок сессий | Tie-break по последнему факту сохранения при равном `Instant` | DONE — включено в 225 passing tests |
 | Provider selection в Console tests | Fake clients резолвятся по `ModelSettings` | DONE — включено в 225 passing tests |
+| Stage 4 автоматические тесты | Workspace research, Planner findings, TaskManager state machine и events | DONE по пользовательскому результату 238 passing tests |
+| Stage 4 ручной workflow | PLAN research, AGENT reject и AGENT approve на реальном workspace | DONE по сообщённым сценариям; отдельные отмены операций ещё не проверены |
 
 ---
 
@@ -65,13 +77,14 @@ BUILD SUCCESS
 | Область | Текущее состояние | Что требуется |
 |---|---|---|
 | Этап 1 целиком | Конфигурация, сессии, CHAT application flow и Console REPL интегрированы | Сохранение сессий между перезапусками остаётся на этапе 7 |
-| Workspace research | Read-only исследовательский проход для PLAN и AGENT; автоматические тесты Stage 4 пройдены | Провести ручную проверку на реальном workspace; затем улучшать точность и контекст в рамках этапа 5 |
-| TaskManager | Синхронный coordinator с task state machine, events и query API истории задач; автоматические тесты Stage 4 пройдены | Провести ручную проверку; cancellation и task budgets относятся к этапу 5 |
+| Workspace research | Read-only исследовательский проход для PLAN и AGENT; автоматические и базовые ручные проверки пройдены | Улучшать точность и контекст в рамках этапа 5 |
+| TaskManager | Синхронный coordinator с task state machine, events и query API истории задач | Cancellation и task budgets относятся к этапу 5 |
 | Task history | В `TaskSnapshot` фиксируются запрос, research, план, approval, response/failure и timestamps; в ChatSession записывается итоговый отчёт | Полная история внутренних tool calls/Agent messages и persistent task storage ещё не реализованы |
-| PLAN | Исследование использует только `ToolPolicy.PLAN`; для принятия research требуется успешный workspace read/search tool | Проверить на реальном workspace и нескольких запросах |
+| PLAN | Исследование использует только `ToolPolicy.PLAN`; для принятия research требуется успешный workspace read/search tool | Проверить несколько дополнительных типов workspace и ошибочные сценарии |
 | AGENT | Research → plan → approval → execution; удаление и Maven имеют отдельные подтверждения | Отдельный post-execution verification state пока не реализован |
 | Session immutability | Список `ChatSession.messages` копируется неглубоко | Глубокая неизменяемость вложенных DTO перед persistence |
-| Debug output | Agent/Planner пишут диагностику напрямую в stdout | Разделить пользовательский вывод и структурированное логирование |
+| Agent trace | Core публикует структурированные события с кратким summary и полными аргументами/результатами; Console показывает компактные строки и не печатает исходные промпты/код | JavaFX UI сможет отображать детали в раскрываемой панели; persistent trace не реализован |
+| Agent result | TaskManager теперь должен считать достижение max iterations ошибкой задачи | Применить hotfix и подтвердить regression test на Java 25 |
 
 ---
 
@@ -79,22 +92,18 @@ BUILD SUCCESS
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| Workspace read-only research loop | Автоматические тесты пройдены; ручной тест ожидается | 4 |
-| Передача research findings в Planner | Автоматические тесты пройдены; ручной тест ожидается | 4 |
-| Task state machine и `TaskManager` | Автоматические тесты пройдены; ручной тест ожидается | 4 |
-| Task state events и Console adapter | Автоматические тесты пройдены; ручной тест ожидается | 4 |
-| Полная история внутренних Agent tool calls | NOT STARTED | 4–5 |
+| Полная история внутренних Agent tool calls | PARTIAL — transient structured events; нет persistent history | 4–5 |
 | Отдельное post-execution verification | NOT STARTED | 4–5 |
 | Context manager / ограничение истории и tool outputs | NOT STARTED | 5 |
 | Task budget, cancellation, повторные tool calls | NOT STARTED | 5 |
-| End-to-end тесты полного AGENT workflow на тестовом workspace | PARTIAL — появились отдельные integration-like unit сценарии; нужен практический прогон | 5–6 |
+| End-to-end тесты полного AGENT workflow на тестовом workspace | PARTIAL — есть unit сценарии и ручной прогон на внешнем Java workspace | 5–6 |
 | Gate готовности к самостоятельной разработке Harness | NOT PASSED | 6 |
 | Persistent sessions / task storage | NOT STARTED | 7 |
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
 | `jpackage` Windows distribution | NOT STARTED | 9 |
 
 **Этап 3 — DONE** по пользовательскому результату `225 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.  
-**Этап 4 — PARTIAL**: пользователь применил Stage 4 и подтвердил `238 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`; остаётся ручная проверка на реальном workspace. Текущий hotfix ещё не применён и не проверен пользователем.
+**Этап 4 — PARTIAL**: автоматические тесты (238) и основные ручные сценарии PLAN/AGENT пройдены. Текущий hotfix исправляет недостоверное завершение Agent и добавляет структурированный trace; Stage 4 можно закрыть после успешного Maven-прогона hotfix и проверки компактного вывода.
 
 ---
 
@@ -105,12 +114,13 @@ BUILD SUCCESS
 - [x] Базовые capabilities и ToolPolicy блокируют запрещённые категории на уровне dispatch (184 теста, по сообщению пользователя).
 - [x] Удаление и Maven требуют общего frontend-независимого `ApprovalHandler` (197 тестов, по сообщению пользователя).
 - [x] AGENT запрашивает подтверждение плана перед запуском Agent (202 теста, по сообщению пользователя).
-- [ ] PLAN выполняет read-only research и технически не меняет workspace — автоматические тесты Stage 4 пройдены; ручная проверка ещё ожидается.
-- [ ] AGENT workflow в реальном workspace проверен end-to-end.
-- [ ] Git diff/status и Maven compile/test доступны модели, результаты возвращаются в цикл.
+- [x] PLAN исследует workspace read-only; базовый ручной сценарий выполнен.
+- [x] AGENT ждёт подтверждения плана; ручные сценарии отказа и одобрения выполнены.
+- [ ] Git diff/status и Maven compile/test доступны модели, результаты возвращаются в цикл и видны пользователю без потери вывода.
 - [ ] Есть лимиты контекста, tool output, времени и операций на задачу.
 - [ ] Долгие операции можно отменить.
 - [ ] Пользователь может просмотреть diff и итоговый отчёт перед принятием изменений.
+- [ ] Прохождение max iterations приводит к FAILED, а не к ложному COMPLETED — regression test добавлен в hotfix, ожидает выполнения пользователем.
 
 Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического сценария. Наличие отдельных компонентов не означает автоматического прохождения Gate.
 
@@ -139,9 +149,8 @@ BUILD SUCCESS
 - Исправлен детерминированный порядок сессий при равном `Instant`.
 - Console test provider стал выбирать fake client по `ModelSettings`; approval test helper перестал дважды считать один request.
 - Пользователь сообщил `225 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
-- Текущий проверенный HEAD ветки: `c96b338cefb4b16ac54265dac0aa2e0fd883db73`; версия до нового набора `1.5.2`.
 
-### 2026-12-14 — Подготовлен Stage 4: Workspace Research и TaskManager
+### 2026-12-14 — Stage 4: Workspace Research и TaskManager
 
 - `AgentRunResult` позволяет проверять, какие tools действительно были успешно dispatch-нуты.
 - `WorkspaceResearchService` выполняет отдельный read-only проход с `ToolPolicy.PLAN` и требует хотя бы один успешный workspace read/search tool. Резюме ограничено 12 000 символами, включая маркер усечения.
@@ -151,8 +160,25 @@ BUILD SUCCESS
 - Добавлены `TaskSnapshot`, `TaskRepository`, in-memory repository и `TaskStateChangedEvent`.
 - После одобрения в Agent передаются исходная задача, research summary и план.
 - История сессии фиксирует research, план, решение и результат/ошибку; Console выводит state events.
-- Добавлено 13 тестов относительно базовых 225; ожидаемое количество suite — 238.
-- Пользователь применил Stage 4 на Java 25 и сообщил `238 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`; ручной сценарий ещё ожидается.
+- Пользователь применил Stage 4 на Java 25 и сообщил `238 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
+
+### 2026-12-14 — Stage 4: ручное тестирование и review
+
+- PLAN исследовал `KafkaSenderServiceImpl`; пользователь сообщил, что Git diff остался пустым.
+- В AGENT пользователь отклонил план по `EventSenderSchedulerImpl`; переход в `PLAN_REJECTED` выполнен, execution не запускался.
+- В AGENT пользователь одобрил план по логированию `OrderServiceImpl`; изменения в Git diff ограничились этим классом.
+- В trace видны отдельные запросы `RUN` для Maven compile и focused test. Финальный ответ Agent сообщил `BUILD SUCCESS` и 6 passing tests, но stdout Maven-команд в приложенном trace не представлен.
+- Текущий проверенный HEAD перед этим hotfix: `d9c52bd7ebcb94270e7b9418a45acd891976453d`; версия проекта `1.6.0`.
+
+### 2026-12-14 — Hotfix: Agent completion и compact execution trace
+
+- `AgentTaskServiceFactory` возвращает `AgentRunResult`, а `TaskManager` переводит задачу в `FAILED`, если цикл Agent достиг лимита итераций без финального ответа.
+- Добавлен regression test, проверяющий, что такая задача не сохраняется как `COMPLETED`.
+- Добавлены frontend-независимые `AgentExecutionEvent` и `AgentExecutionListener`; события содержат краткое summary и полные arguments/result для диагностики и будущего UI.
+- Agent и TaskPlanner больше не печатают полные prompts/ChatRequest; Console больше не печатает определения всех tools и сырые arguments (в частности содержимое файлов). Выводит одну компактную строку на завершённый tool call; для Maven показывает краткий статус.
+- Полные детали остаются в событии и не выводятся в Console по умолчанию. Временный подробный вывод можно включить JVM property `-Dharness.agent.trace.details=true`; будущий JavaFX UI сможет показывать эти поля по раскрытию без изменения Agent Core.
+- Добавлены четыре теста; ожидаемое количество suite — 242 (`238 + 4`), 1 skipped ожидается из-за Windows symlink limitation.
+- Maven-проверка hotfix ожидает выполнения пользователем на Java 25. Версия остаётся `1.6.0`.
 
 ---
 
@@ -168,12 +194,3 @@ BUILD SUCCESS
 - Commit/branch: ...
 - Статус этапа: DONE / PARTIAL / BLOCKED.
 ```
-
-### 2026-12-14 — Stage 4: пользовательский Maven-прогон и review hotfix
-
-- Пользователь сообщил для HEAD `f51fe853f0e7d6cd473e1754baa7686a5c329ef0`: `238 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
-- Stage 4 теперь подтверждён автоматическими тестами; ручной сценарий на реальном workspace ещё не проверен, поэтому этап остаётся PARTIAL.
-- Review: удалён convenience overload `PlanTaskService.createPlan(session, userTask)`, который запускал research/planning в обход `TaskManager` и не создавал task history/state events.
-- `TaskManager.getTasksForSession` сохранён как application-layer query API для будущего Console/JavaFX UI; добавлена проверка чтения истории задачи.
-- Console command handlers переведены на `void`; только `executeCommand` возвращает флаг продолжения REPL. Это устраняет смешение результата команды и состояния цикла. Добавлен тест последовательности `/sessions`, `/repo`, `/model` и последующего сообщения.
-- Hotfix сохраняет версию проекта `1.6.0`; Maven-проверка hotfix и ручная проверка Stage 4 ожидают выполнения пользователем.

@@ -1,5 +1,7 @@
 package harness.agent;
 
+import harness.agent.event.AgentExecutionEvent;
+import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
 import harness.api.ChatClient;
 import harness.config.RunMode;
@@ -12,18 +14,26 @@ import harness.tools.ToolPolicy;
 import harness.tools.ToolRegistry;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
-/** Controls the LLM tool-calling loop. */
+/** Controls the LLM tool-calling loop. Diagnostic details are published as structured events. */
 public class Agent {
+
+    private static final int MAX_SUMMARY_VALUE_LENGTH = 100;
 
     private final ChatClient client;
     private final ToolRegistry toolRegistry;
     private final String model;
     private final int maxIterations;
     private final ToolPolicy toolPolicy;
+    private final UUID sessionId;
+    private final AgentExecutionListener executionListener;
 
     /** Creates an agent with the full AGENT tool policy for backwards compatibility. */
     public Agent(ChatClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
@@ -31,10 +41,24 @@ public class Agent {
     }
 
     public Agent(ChatClient client, ToolRegistry toolRegistry, String model, int maxIterations, ToolPolicy toolPolicy) {
+        this(client, toolRegistry, model, maxIterations, toolPolicy, null, AgentExecutionListener.noOp());
+    }
+
+    public Agent(
+            ChatClient client,
+            ToolRegistry toolRegistry,
+            String model,
+            int maxIterations,
+            ToolPolicy toolPolicy,
+            UUID sessionId,
+            AgentExecutionListener executionListener
+    ) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.toolRegistry = Objects.requireNonNull(toolRegistry, "Tool registry must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
         this.toolPolicy = Objects.requireNonNull(toolPolicy, "Tool policy must not be null");
+        this.sessionId = sessionId;
+        this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
 
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("maxIterations must be greater than zero");
@@ -64,9 +88,6 @@ public class Agent {
         }
 
         List<ToolDefinition> toolDefinitions = toolRegistry.getDefinitions(toolPolicy);
-        System.out.printf("Call Agent: model=%s; tools:%s; mode=%s; max iterations=%s%n",
-                model, toolDefinitions, toolPolicy.mode(), maxIterations);
-
         String initialMessage = userMessage;
         if (plan != null) {
             initialMessage += """
@@ -79,14 +100,11 @@ public class Agent {
                     """.formatted(plan.toPromptText());
         }
 
-        System.out.println("\nRequest to agent:\n'''\n" + initialMessage + "\n'''");
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.user(initialMessage));
         List<String> executedToolNames = new ArrayList<>();
 
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
-            System.out.printf("Agent iteration: %d/%d%n", iteration, maxIterations);
-
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
             ChatMessage assistantMessage = client.chat(request).message();
             if (assistantMessage == null) {
@@ -104,6 +122,11 @@ public class Agent {
             }
 
             if (iteration == maxIterations) {
+                publish(new AgentExecutionEvent(
+                        sessionId, AgentExecutionEvent.Type.ITERATION_LIMIT_REACHED,
+                        iteration, maxIterations, null, null,
+                        "Maximum number of iterations reached", null, null, false, Instant.now()
+                ));
                 return new AgentRunResult(
                         "Agent stopped: maximum number of iterations reached before executing the requested tools.",
                         executedToolNames,
@@ -112,19 +135,18 @@ public class Agent {
             }
 
             for (ToolCall toolCall : toolCalls) {
-                ToolExecution execution = executeToolCall(toolCall);
+                ToolExecution execution = executeToolCall(toolCall, iteration);
                 if (execution.dispatchedSuccessfully()) {
                     executedToolNames.add(toolCall.function().name());
                 }
                 messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), execution.result()));
             }
-            System.out.println();
         }
 
         throw new IllegalStateException("Agent finished unexpectedly");
     }
 
-    private ToolExecution executeToolCall(ToolCall toolCall) {
+    private ToolExecution executeToolCall(ToolCall toolCall, int iteration) {
         if (toolCall == null || toolCall.function() == null) {
             throw new IllegalArgumentException("Invalid tool call received from LLM");
         }
@@ -134,17 +156,91 @@ public class Agent {
             throw new IllegalArgumentException("Tool name must not be empty");
         }
 
-        try {
-            System.out.printf("Executing tool: id=%s, name=%s, arguments=%s%n",
-                    toolCall.id(), function.name(), function.arguments());
+        String summary = summarizeToolArguments(function.name(), function.arguments());
+        String arguments = String.valueOf(function.arguments());
+        publish(new AgentExecutionEvent(
+                sessionId, AgentExecutionEvent.Type.TOOL_STARTED, iteration, maxIterations,
+                toolCall.id(), function.name(), summary, arguments, null, false, Instant.now()
+        ));
 
-            return new ToolExecution(toolRegistry.execute(toolCall, toolPolicy), true);
+        try {
+            String result = toolRegistry.execute(toolCall, toolPolicy);
+            publish(new AgentExecutionEvent(
+                    sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
+                    toolCall.id(), function.name(), summary, arguments,
+                    result == null ? "" : result, true, Instant.now()
+            ));
+            return new ToolExecution(result, true);
         } catch (RuntimeException exception) {
             String errorMessage = exception.getMessage() != null
                     ? exception.getMessage()
                     : exception.getClass().getSimpleName();
-            return new ToolExecution("Tool execution failed: " + errorMessage, false);
+            String result = "Tool execution failed: " + errorMessage;
+            publish(new AgentExecutionEvent(
+                    sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
+                    toolCall.id(), function.name(), summary, arguments,
+                    result, false, Instant.now()
+            ));
+            return new ToolExecution(result, false);
         }
+    }
+
+    private void publish(AgentExecutionEvent event) {
+        try {
+            executionListener.onEvent(event);
+        } catch (RuntimeException exception) {
+            System.getLogger(Agent.class.getName()).log(
+                    System.Logger.Level.WARNING,
+                    "Agent execution listener failed; the task will continue",
+                    exception
+            );
+        }
+    }
+
+    private static String summarizeToolArguments(String toolName, Map<String, Object> arguments) {
+        Map<String, Object> args = arguments == null ? Map.of() : arguments;
+        String path = shortValue(args.get("path"));
+        return switch (toolName) {
+            case "list_directory" -> path.isBlank() ? "." : path;
+            case "read_file", "delete_file" -> path;
+            case "search_files" -> "name=" + shortValue(args.get("name")) + " in " + (path.isBlank() ? "." : path);
+            case "search_in_files" -> "query=" + shortValue(args.get("query")) + " in " + (path.isBlank() ? "." : path);
+            case "create_file", "write_file" -> path + " (content: " + length(args.get("content")) + " chars)";
+            case "apply_patch" -> path + " (replace: " + length(args.get("old_text"))
+                    + " chars; with: " + length(args.get("new_text")) + " chars)";
+            case "maven" -> mavenSummary(args);
+            case "git_status", "git_diff" -> "workspace";
+            default -> args.isEmpty() ? "no arguments" : "arguments: " + args.keySet().stream()
+                    .sorted().collect(Collectors.joining(", "));
+        };
+    }
+
+    private static String mavenSummary(Map<String, Object> args) {
+        String goal = shortValue(args.get("goal"));
+        String testClass = shortValue(args.get("test_class"));
+        StringBuilder summary = new StringBuilder("goal=").append(goal);
+        if (!testClass.isBlank()) {
+            summary.append(", test=").append(testClass);
+        }
+        if (Boolean.TRUE.equals(args.get("clean"))) {
+            summary.append(", clean");
+        }
+        return summary.toString();
+    }
+
+    private static String shortValue(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String text = String.valueOf(value).replace('\n', ' ').replace('\r', ' ');
+        if (text.length() <= MAX_SUMMARY_VALUE_LENGTH) {
+            return text;
+        }
+        return text.substring(0, MAX_SUMMARY_VALUE_LENGTH - 1) + "…";
+    }
+
+    private static int length(Object value) {
+        return value instanceof String text ? text.length() : 0;
     }
 
     private record ToolExecution(String result, boolean dispatchedSuccessfully) {

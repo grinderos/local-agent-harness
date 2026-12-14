@@ -114,7 +114,6 @@ public class TaskPlanner {
                 ChatMessage.user(planningInput)
         );
         ChatRequest request = new ChatRequest(model, messages, false, List.of(PLAN_TOOL));
-        System.out.println("Request for Plan:\n'''\n" + request + "\n'''");
         ChatResponse response = client.chat(request);
 
         if (response == null || response.message() == null) {
