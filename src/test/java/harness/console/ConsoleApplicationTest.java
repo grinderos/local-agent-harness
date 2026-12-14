@@ -1,16 +1,27 @@
 package harness.console;
 
 import harness.api.ChatClient;
+import harness.api.ChatClientProvider;
+import harness.application.approval.ApprovalHandler;
 import harness.application.chat.ChatService;
+import harness.application.message.ApplicationMessageService;
 import harness.application.session.ChatSession;
 import harness.application.session.SessionService;
+import harness.application.task.AgentTaskServiceFactory;
+import harness.application.task.PlanTaskService;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
+import harness.config.ModelSettings;
 import harness.config.RunMode;
+import harness.console.approval.ConsoleApprovalHandler;
+import harness.execution.CommandExecutor;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
 import harness.model.ChatResponse;
+import harness.model.FunctionCall;
+import harness.model.ToolCall;
 import harness.persistence.session.InMemorySessionRepository;
+import harness.tools.WorkspaceToolRegistryFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,6 +32,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Scanner;
@@ -28,6 +40,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConsoleApplicationTest {
@@ -73,15 +86,15 @@ class ConsoleApplicationTest {
     }
 
     @Test
-    void shouldCreateNewChatSessionAndCopyWorkspaceAndModelSettings() {
-        runConsole("/repo " + temporaryDirectory + "\n/new\n/exit\n");
+    void shouldCreateNewSessionWithRequestedModeAndCopySettings() {
+        runConsole("/repo " + temporaryDirectory + "\n/new plan\n/exit\n");
 
         assertEquals(2, sessionService.getSessions().size());
         ChatSession newest = sessionService.getSessions().getFirst();
-        assertEquals(RunMode.CHAT, newest.mode());
+        assertEquals(RunMode.PLAN, newest.mode());
         assertEquals(temporaryDirectory.toAbsolutePath().normalize(), newest.workspace());
         assertEquals(ModelProvider.POLYSTRATA, newest.modelSettings().provider());
-        assertTrue(outputText().contains("Created CHAT session:"));
+        assertTrue(outputText().contains("Created PLAN session:"));
     }
 
     @Test
@@ -118,7 +131,7 @@ class ConsoleApplicationTest {
         ChatSession original = sessionService.createSession(RunMode.CHAT);
         ChatSession target = sessionService.createSession(RunMode.CHAT);
         UUID targetId = original.id();
-        assertFalse(target.id().equals(targetId));
+        assertNotEquals(target.id(), targetId);
 
         runConsole("/use " + targetId + "\n/exit\n");
 
@@ -126,18 +139,64 @@ class ConsoleApplicationTest {
     }
 
     @Test
-    void shouldNotSendMessagesInPlanOrAgentModeInThisSlice() {
+    void shouldChangeCurrentSessionMode() {
+        runConsole("/mode plan\n/exit\n");
+
+        assertEquals(RunMode.PLAN, sessionService.getSessions().getFirst().mode());
+        assertTrue(outputText().contains("Session mode changed to: PLAN"));
+    }
+
+    @Test
+    void shouldRejectUnsupportedMode() {
+        runConsole("/mode administrator\n/exit\n");
+
+        assertEquals(RunMode.CHAT, sessionService.getSessions().getFirst().mode());
+        assertTrue(outputText().contains("Unsupported run mode"));
+    }
+
+    @Test
+    void shouldRoutePlanSessionMessageToPlannerAndPersistPlan() {
+        chatClient.addPlanResponse();
         sessionService.createSession(RunMode.PLAN, temporaryDirectory,
-                harness.config.ModelSettings.defaultsFor(ModelProvider.OLLAMA));
-        chatClient.addResponse(ChatMessage.assistant("Should not be used"));
+                ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
-        runConsole("This should not be sent\n/exit\n");
+        runConsole("Create a small feature plan\n/exit\n");
 
-        ChatSession selected = sessionService.getSessions().getFirst();
-        assertEquals(0, selected.messages().size());
-        assertEquals(0, chatClient.requestCount);
-        assertTrue(outputText().contains("PLAN workflow is not connected"));
-        assertFalse(outputText().contains("Should not be used"));
+        ChatSession session = sessionService.getSessions().getFirst();
+        assertEquals(2, session.messages().size());
+        assertTrue(session.messages().get(1).content().contains("Inspect the project structure"));
+        assertTrue(outputText().contains("PLAN result:"));
+        assertEquals(1, chatClient.requestCount);
+    }
+
+    @Test
+    void shouldExecuteAgentOnlyAfterApproval() {
+        chatClient.addPlanResponse();
+        chatClient.addResponse(ChatMessage.assistant("Agent finished the task"));
+        sessionService.createSession(RunMode.AGENT, temporaryDirectory,
+                ModelSettings.defaultsFor(ModelProvider.OLLAMA));
+
+        runConsole("Implement a small change\nAPPROVE\n/exit\n");
+
+        ChatSession session = sessionService.getSessions().getFirst();
+        assertEquals(2, session.messages().size());
+        assertTrue(session.messages().get(1).content().contains("Agent finished the task"));
+        assertTrue(outputText().contains("Type APPROVE"));
+        assertEquals(2, chatClient.requestCount);
+    }
+
+    @Test
+    void shouldNotRunAgentWhenPlanIsRejected() {
+        chatClient.addPlanResponse();
+        sessionService.createSession(RunMode.AGENT, temporaryDirectory,
+                ModelSettings.defaultsFor(ModelProvider.OLLAMA));
+
+        runConsole("Implement a small change\nNO\n/exit\n");
+
+        ChatSession session = sessionService.getSessions().getFirst();
+        assertEquals(2, session.messages().size());
+        assertTrue(session.messages().get(1).content().contains("Agent execution was not started"));
+        assertEquals(1, chatClient.requestCount);
     }
 
     @Test
@@ -149,12 +208,23 @@ class ConsoleApplicationTest {
     }
 
     private void runConsole(String input) {
-        ChatService chatService = new ChatService(sessionService, settings -> chatClient);
+        Scanner scanner = new Scanner(input);
+        PrintStream printStream = new PrintStream(output, true, StandardCharsets.UTF_8);
+        ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, printStream);
+        ChatClientProvider provider = _ -> chatClient;
+        ChatService chatService = new ChatService(sessionService, provider);
+        PlanTaskService planTaskService = new PlanTaskService(provider);
+        CommandExecutor commandExecutor = (_, _, _) ->
+                new CommandExecutor.Result(0, "BUILD SUCCESS", false, false);
+        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
+        AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(
+                provider, registryFactory, approvalHandler, 5
+        );
+        ApplicationMessageService messageService = new ApplicationMessageService(
+                sessionService, chatService, planTaskService, agentFactory
+        );
         ConsoleApplication application = new ConsoleApplication(
-                new Scanner(input),
-                new PrintStream(output, true, StandardCharsets.UTF_8),
-                sessionService,
-                chatService
+                scanner, printStream, sessionService, messageService
         );
         application.run();
     }
@@ -170,6 +240,14 @@ class ConsoleApplicationTest {
 
         void addResponse(ChatMessage message) {
             responses.add(new ChatResponse("test-model", message, true));
+        }
+
+        void addPlanResponse() {
+            ToolCall call = new ToolCall("plan-call", new FunctionCall(0, "submit_plan", Map.of(
+                    "steps", List.of(Map.of("id", 1, "description", "Inspect the project structure"))
+            )));
+            responses.add(new ChatResponse("test-model",
+                    new ChatMessage("assistant", null, null, null, null, List.of(call)), true));
         }
 
         @Override

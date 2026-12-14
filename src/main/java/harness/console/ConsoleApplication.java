@@ -1,18 +1,19 @@
 package harness.console;
 
-import harness.application.chat.ChatService;
+import harness.application.message.ApplicationMessageService;
+import harness.application.message.SessionMessageResult;
 import harness.application.session.ChatSession;
 import harness.application.session.SessionService;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
 import harness.config.RunMode;
-import harness.model.ChatMessage;
 
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Scanner;
 import java.util.UUID;
@@ -23,7 +24,8 @@ public final class ConsoleApplication {
     private static final String HELP = """
             Available commands:
               /help                         Show this help
-              /new                          Create a new CHAT session
+              /new [chat|plan|agent]         Create a new session (CHAT by default)
+              /mode <chat|plan|agent>        Change the active session mode
               /sessions                     List known sessions
               /use <session-id>              Switch active session
               /repo                         Show the active workspace
@@ -33,22 +35,28 @@ public final class ConsoleApplication {
               /exit                         Exit the application
 
             Send a message by entering text without a leading '/'.
-            This Console Frontend slice currently routes messages in CHAT mode only.
-            PLAN and AGENT interaction workflows will be connected in the next slice.
+            CHAT sends a normal multi-turn conversation. PLAN creates a plan without modifying files;
+            workspace research will be added in the next planning stage. AGENT asks for plan approval
+            before the model can use project tools.
             """;
 
     private final Scanner input;
     private final PrintStream output;
     private final SessionService sessionService;
-    private final ChatService chatService;
+    private final ApplicationMessageService messageService;
 
     private UUID activeSessionId;
 
-    public ConsoleApplication(Scanner input, PrintStream output, SessionService sessionService, ChatService chatService) {
+    public ConsoleApplication(
+            Scanner input,
+            PrintStream output,
+            SessionService sessionService,
+            ApplicationMessageService messageService
+    ) {
         this.input = Objects.requireNonNull(input, "Input scanner must not be null");
         this.output = Objects.requireNonNull(output, "Output stream must not be null");
         this.sessionService = Objects.requireNonNull(sessionService, "Session service must not be null");
-        this.chatService = Objects.requireNonNull(chatService, "Chat service must not be null");
+        this.messageService = Objects.requireNonNull(messageService, "Application message service must not be null");
     }
 
     /** Starts the REPL and returns when /exit is entered or input reaches EOF. */
@@ -76,7 +84,7 @@ public final class ConsoleApplication {
             if (line.startsWith("/")) {
                 running = executeCommand(line);
             } else {
-                sendChatMessage(line);
+                sendMessage(line);
             }
         }
 
@@ -85,23 +93,22 @@ public final class ConsoleApplication {
 
     private void initializeActiveSession() {
         List<ChatSession> sessions = sessionService.getSessions();
-        if (sessions.isEmpty()) {
-            activeSessionId = sessionService.createSession(RunMode.CHAT).id();
-        } else {
-            activeSessionId = sessions.getFirst().id();
-        }
+        activeSessionId = sessions.isEmpty()
+                ? sessionService.createSession(RunMode.CHAT).id()
+                : sessions.getFirst().id();
     }
 
     private boolean executeCommand(String rawCommand) {
         int separator = firstWhitespace(rawCommand);
         String command = (separator < 0 ? rawCommand.substring(1) : rawCommand.substring(1, separator))
-                .toLowerCase(java.util.Locale.ROOT);
+                .toLowerCase(Locale.ROOT);
         String arguments = separator < 0 ? "" : rawCommand.substring(separator).trim();
 
         try {
             return switch (command) {
                 case "help" -> showHelp(arguments);
                 case "new" -> createSession(arguments);
+                case "mode" -> changeMode(arguments);
                 case "sessions" -> listSessions(arguments);
                 case "use" -> switchSession(arguments);
                 case "repo" -> changeWorkspace(arguments);
@@ -125,15 +132,21 @@ public final class ConsoleApplication {
     }
 
     private boolean createSession(String arguments) {
-        requireNoArguments("/new", arguments);
+        RunMode mode = arguments.isBlank() ? RunMode.CHAT : RunMode.from(arguments);
         ChatSession current = activeSession();
-        ChatSession created = sessionService.createSession(
-                RunMode.CHAT,
-                current.workspace(),
-                current.modelSettings()
-        );
+        ChatSession created = sessionService.createSession(mode, current.workspace(), current.modelSettings());
         activeSessionId = created.id();
-        output.println("Created CHAT session: " + created.id());
+        output.println("Created " + mode + " session: " + created.id());
+        return true;
+    }
+
+    private boolean changeMode(String arguments) {
+        if (arguments.isBlank()) {
+            throw new IllegalArgumentException("Usage: /mode <chat|plan|agent>");
+        }
+        RunMode mode = RunMode.from(arguments);
+        ChatSession updated = sessionService.changeMode(activeSessionId, mode);
+        output.println("Session mode changed to: " + updated.mode());
         return true;
     }
 
@@ -149,11 +162,7 @@ public final class ConsoleApplication {
         for (ChatSession session : sessions) {
             String marker = session.id().equals(activeSessionId) ? "*" : " ";
             output.printf("%s %s | %s | %s | %s%n",
-                    marker,
-                    session.id(),
-                    session.mode(),
-                    session.title(),
-                    session.workspace());
+                    marker, session.id(), session.mode(), session.title(), session.workspace());
         }
         return true;
     }
@@ -198,9 +207,7 @@ public final class ConsoleApplication {
         if (arguments.isBlank()) {
             ModelSettings settings = current.modelSettings();
             output.printf("Model: provider=%s, model=%s, endpoint=%s, apiKeyEnv=%s%n",
-                    settings.provider().id(),
-                    settings.model(),
-                    settings.endpoint(),
+                    settings.provider().id(), settings.model(), settings.endpoint(),
                     settings.apiKeyEnvironmentVariable() == null ? "not set" : settings.apiKeyEnvironmentVariable());
             return true;
         }
@@ -222,8 +229,7 @@ public final class ConsoleApplication {
         output.println("Model changed: provider=" + provider.id() + ", model=" + model);
         output.println("Credentials are read from environment variable: "
                 + (updatedSettings.apiKeyEnvironmentVariable() == null
-                ? "not required/configured"
-                : updatedSettings.apiKeyEnvironmentVariable()));
+                ? "not required/configured" : updatedSettings.apiKeyEnvironmentVariable()));
         return true;
     }
 
@@ -232,19 +238,12 @@ public final class ConsoleApplication {
         return false;
     }
 
-    private void sendChatMessage(String content) {
-        ChatSession session = activeSession();
-        if (session.mode() != RunMode.CHAT) {
-            output.println("The " + session.mode() + " workflow is not connected to this Console Frontend slice yet.");
-            output.println("Create a CHAT session with /new or switch to an existing CHAT session with /use.");
-            return;
-        }
-
+    private void sendMessage(String content) {
         try {
-            ChatMessage response = chatService.sendMessage(activeSessionId, content);
+            SessionMessageResult result = messageService.sendMessage(activeSessionId, content);
             output.println();
-            output.println("Assistant:");
-            output.println(response.content() == null ? "" : response.content());
+            output.println(result.mode() == RunMode.CHAT ? "Assistant:" : result.mode() + " result:");
+            output.println(result.content());
             output.println();
         } catch (IOException | RuntimeException exception) {
             output.println("Request failed: " + safeMessage(exception));
