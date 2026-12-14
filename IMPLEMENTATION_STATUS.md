@@ -1,10 +1,11 @@
 # Local Agent Harness — журнал реализации
 
 **Дата первичной фиксации:** 2026-12-13  
+**Последнее обновление:** 2026-12-14  
 **План разработки:** [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)  
 **Назначение:** фактическое состояние проекта, выполненные шаги, незакрытые ограничения и результаты проверок.
 
-> Это рабочий журнал. Обновлять его после завершения каждого логического этапа. Статус `DONE` ставится только после проверки реализации и соответствующих тестов. Если тесты запускались пользователем, это явно отмечается как сообщённый результат, а не как независимо перепроверенный.
+> Статус `DONE` ставится только после проверки реализации и соответствующих тестов. Результаты Maven, сообщённые пользователем, отмечаются отдельно от независимо выполненных проверок.
 
 ---
 
@@ -13,26 +14,25 @@
 | Параметр | Значение |
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
-| Проверенная ветка | `feature/agent-extending` |
-| Проверенный HEAD | `ce51b5f33b4a81366ae9f107c1e2b6fb02e4180f` |
-| Версия проекта в `pom.xml` | `1.4.1` |
+| Проверенная ветка | `feature/application-layer` |
+| Проверенный HEAD до текущего набора изменений | `6798a543de3f47a2c8101dedeb3fd1847ad77f19` |
+| Версия проекта в `pom.xml` | `1.4.3` |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
 | Unit tests | JUnit Jupiter `5.10.2` |
 | Текущий inference backend пользователя | PolyStrata, OpenAI-compatible endpoint |
-| Workspace, использованный в раннем Main | `F:\AiProjects\java\order-service` (сейчас задан hardcoded; должен стать настраиваемым) |
 
-### Результат последней сообщённой пользователем проверки
+### Последний результат Maven, сообщённый пользователем
 
-Пользователь сообщал результат Maven test run:
+Дата: **2026-12-14 01:19:59 (+03:00)**
 
 ```text
-Tests run: 144, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 175, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Это результат, сообщённый пользователем в переписке. В рамках подготовки этого журнала Maven повторно не запускался. Один тест пропускается из-за ограничения создания symlink в Windows-среде.
+Это результат проверки ветки `feature/application-layer` до применения текущего набора Tool Policy. Один тест пропускается из-за ограничения создания symbolic link в Windows-среде.
 
 ---
 
@@ -43,16 +43,18 @@ BUILD SUCCESS
 | База проекта | Java 25, Maven, Jackson, JUnit | DONE |
 | API клиентов | Контракт `ChatClient`, реализации Ollama и PolyStrata | DONE |
 | Tool Calling | DTO запросов/ответов, function/tool definitions и tool calls | DONE |
-| Agent Loop | Многошаговый цикл запрос → tool calls → tool results → следующий запрос; лимит итераций | DONE |
-| Tool Registry | Регистрация инструментов, проверка имён/дубликатов, dispatch | DONE — базовый вариант |
+| Agent Loop | Многошаговый цикл запрос → tool calls → tool results → следующий запрос; лимит итераций | DONE — базовый вариант |
+| Tool Registry | Регистрация инструментов и dispatch | DONE — базовый вариант; policy enforcement в текущем наборе |
 | Workspace | `WorkspacePathResolver`, работа с путями в пределах workspace | DONE — базовый вариант |
 | Исследование проекта | List directory, read file, search files, search in files | DONE |
 | Изменение проекта | Create file, write file, apply patch, delete file | DONE — базовый вариант |
-| Удаление | Есть callback подтверждения удаления | DONE — пока привязан к Console в `Main` |
 | Сборка | Maven Tool с разрешённым набором goals | DONE — базовый вариант |
 | Git | Git Status и Git Diff tools | DONE |
 | Планирование | `AgentPlan`, `TaskPlanner`, `submit_plan`, базовая валидация шагов | DONE — начальная реализация |
-| Тесты | Тесты Agent, Planner и инструментов | DONE — по сообщённому результату Maven run |
+| Конфигурация | `AppConfig`, `ModelProvider`, `ModelSettings`; настройки из environment | DONE — базовый вариант |
+| Создание клиентов | `ChatClientFactory`, `ChatClientProvider`; endpoint/model/timeouts и имя env-переменной ключа | DONE — базовый вариант |
+| Сессии | `ChatSession`, `SessionRepository`, `InMemorySessionRepository` | DONE — in-memory вариант |
+| Application Layer | `SessionService`, `ChatService`, application events для CHAT | DONE — базовый вариант |
 
 ---
 
@@ -60,14 +62,18 @@ BUILD SUCCESS
 
 | Область | Текущее состояние | Что требуется |
 |---|---|---|
-| RunMode | Есть `CHAT`, `AGENT`, `PLANNED_AGENT`, но режимы не управляют реальным flow в `Main` | Перейти к семантике `CHAT`, `PLAN`, `AGENT` и подключить её к Application Layer и Tool Policy |
-| Main | Одноразовый запуск с hardcoded provider, workspace и пользовательским запросом | Оставить только wiring/launch; вынести сценарии в Application Layer и frontend |
+| Этап 1 целиком | Конфигурация, сессии и основные use cases реализованы | Перевести `Main` на thin bootstrap и подключить frontend через Application Layer |
+| RunMode | Есть `CHAT`, `PLAN`, `AGENT`; `ChatService` разрешает только `CHAT` | Подключить все пользовательские режимы к полноценным workflows |
+| Tool capabilities / ToolPolicy | В текущем наборе добавлены capabilities, политики по режимам, фильтрация definitions и проверка при dispatch | Применить набор и подтвердить тестами; затем подключить политику к Application Layer для всех режимов |
+| Approval | Удаление пока использует callback `DeleteFileTool.DeletionApproval`, созданный в `Main` | Ввести общий frontend-независимый `ApprovalHandler`, перенести удаление в Console adapter, добавить подтверждения Maven и плана |
+| Main | Одноразовый запуск с hardcoded provider/workspace/request; напрямую собирает tools и Agent | Оставить только wiring/launch; запускать Console Frontend через Application Layer |
+| Console Frontend | Не реализован | Создать REPL, команды управления режимом/моделью/workspace/сессиями |
 | TaskPlanner | Отправляет модели только `submit_plan`; не исследует workspace | Добавить read-only research loop и строить план на фактическом коде |
-| ToolRegistry | Проверяет наличие инструмента и выполняет dispatch | Добавить capabilities и policy enforcement при выдаче definitions и при исполнении вызова |
-| Approval | Подтверждение удаления использует `Scanner`/консольную лямбду в `Main` | Ввести frontend-независимый `ApprovalHandler`; Console и JavaFX должны предоставить свои реализации |
-| Agent history | История сообщений создаётся локально внутри `Agent.run()` и теряется после завершения вызова | Перенести управление историей в модель сессии/Application Layer |
-| Debug output | Agent/Planner печатают запросы, tool definitions и другие детали прямо в stdout | Разделить структурированные логи/диагностику и пользовательский ответ; не печатать секреты |
-| File tools | Базовые операции реализованы | Дополнить тестами безопасности, ограничениями размера/типов, политиками и сценариями ошибок по мере необходимости |
+| AGENT workflow | Есть Planner и Agent, но нет сквозного управления подтверждением плана | Согласовать plan → approval → execution через Task Manager |
+| Agent history | `ChatService` хранит историю CHAT в `ChatSession`; `Agent.run()` создаёт локальную историю одной задачи | Перенести долгую историю и состояние agent task в управляемую сессию |
+| Model generation parameters | Endpoint, model и timeouts конфигурируются; параметры генерации PolyStrata пока зашиты в клиенте | Вынести поддерживаемые параметры в model profile и согласовать provider-specific настройки |
+| Session immutability | Список `ChatSession.messages` копируется, но вложенные коллекции в `ChatMessage.toolCalls` и `FunctionCall.arguments` могут оставаться изменяемыми | Добавить глубокое копирование/неизменяемые DTO и тесты перед persistence |
+| Debug output | Agent/Planner печатают диагностические сведения напрямую в stdout | Разделить пользовательский вывод и структурированное логирование; убрать подробный вывод запросов из штатного потока |
 
 ---
 
@@ -75,18 +81,12 @@ BUILD SUCCESS
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| `AppConfig` и конфигурация provider/model/endpoint | NOT STARTED | 1 |
-| `ChatClientFactory` | NOT STARTED | 1 |
-| `ChatSession` и история сессий | NOT STARTED | 1 |
-| `SessionRepository` + in-memory implementation | NOT STARTED | 1 |
-| Application Layer / use cases | NOT STARTED | 1 |
-| Application events/progress contract | NOT STARTED | 1 |
-| Tool capabilities и `ToolPolicy` | NOT STARTED | 2 |
-| Исполняемый запрет write/build operations в PLAN | NOT STARTED | 2 |
-| Общий `ApprovalHandler` | NOT STARTED | 2 |
+| Общий `ApprovalHandler` и `ApprovalRequest` | NOT STARTED | 2 |
+| Подтверждение плана перед первой записью в AGENT | NOT STARTED | 2 / 4 |
+| Запрос подтверждения для удаления и запуска Maven | NOT STARTED | 2 |
 | Интерактивный `ConsoleApplication` / REPL | NOT STARTED | 3 |
 | Команды `/help`, `/mode`, `/model`, `/repo`, `/new`, `/sessions`, `/use`, `/exit` | NOT STARTED | 3 |
-| Многоходовый CHAT с историей сессии | NOT STARTED | 3 |
+| Многоходовый CHAT через Console Frontend | Application service есть; frontend не подключён | 3 |
 | Planner с read-only исследованием проекта | NOT STARTED | 4 |
 | Task Manager и конечный автомат задачи | NOT STARTED | 4 |
 | Утверждение плана до первой записи в AGENT | NOT STARTED | 4 |
@@ -106,18 +106,16 @@ BUILD SUCCESS
 
 Переход разрешается после выполнения и проверки всех обязательных критериев из Этапа 6 в `DEVELOPMENT_PLAN.md`.
 
-Короткая проверочная таблица:
-
-- [ ] Read/search инструменты позволяют модели самостоятельно изучить workspace.
-- [ ] Write/create/patch операции работают в безопасных пределах workspace.
-- [ ] Tool policy блокирует недоступные операции на уровне dispatch.
-- [ ] PLAN не может писать, удалять или запускать Maven.
-- [ ] AGENT получает подтверждение плана до внесения изменений.
-- [ ] Git diff/status и Maven compile/test доступны и их результаты возвращаются модели.
+- [ ] Модель умеет самостоятельно изучать структуру workspace, искать и читать необходимые файлы.
+- [ ] Модель умеет создавать и изменять файлы безопасными инструментами.
+- [ ] Опасные операции и выход за пределы workspace блокируются технически.
+- [ ] PLAN гарантированно не меняет проект и не запускает сборку.
+- [ ] AGENT показывает план и ждёт подтверждения перед изменениями.
+- [ ] Git diff/status и Maven compile/test доступны, результаты возвращаются модели.
 - [ ] Есть лимиты контекста, tool output, итераций и времени.
 - [ ] Долгие операции можно отменить.
 - [ ] Ошибки и тестовые результаты возвращаются модели для анализа.
-- [ ] End-to-end сценарий успешно проверен на тестовом workspace.
+- [ ] Есть end-to-end сценарий на отдельном тестовом workspace.
 - [ ] Пользователь может проверить изменённые файлы и diff до принятия результата.
 
 Gate принимает ChatGPT после анализа актуальной ветки/коммитов и фактических результатов тестирования. До этого момента локальная модель может использоваться только для ограниченных экспериментов.
@@ -128,21 +126,30 @@ Gate принимает ChatGPT после анализа актуальной �
 
 ### 2026-12-13 — Первичная фиксация состояния
 
-- Проверена ветка `feature/agent-extending`, HEAD `ce51b5f33b4a81366ae9f107c1e2b6fb02e4180f`.
-- Подтверждены Java 25, Maven и версия проекта `1.4.1`.
-- Зафиксировано наличие API clients, tool calling, Agent Loop, инструментов чтения/изменения файлов, Maven/Git tools и начального Planner.
-- Зафиксировано, что `Main` остаётся одноразовым и содержит hardcoded workspace/provider/request.
-- Зафиксировано, что `RunMode` существует, но не управляет исполнением.
-- Зафиксировано, что Planner не имеет read-only project tools и поэтому пока не может строить план на основании фактического исследования workspace.
-- Зафиксировано отсутствие Application Layer, session model/repository, интерактивного Console REPL и исполняемых Tool Policies.
-- Добавлен целевой выбор Desktop UI: JavaFX 25 LTS + FXML + CSS; реализация отложена до этапа 8.
-- Gate готовности к разработке Harness локальной моделью оставлен `NOT PASSED`.
+- Зафиксирована базовая реализация Agent Core, инструментов, Planner и тестов.
+- Выбран Desktop UI: JavaFX 25 + FXML + CSS; реализация отложена.
+
+### 2026-12-14 — Application Layer (`feature/application-layer`)
+
+- Проверена ветка `feature/application-layer`, HEAD `6798a543de3f47a2c8101dedeb3fd1847ad77f19`.
+- Добавлены/проверены `AppConfig`, `ModelProvider`, `ModelSettings`, `ChatClientFactory`, `ChatClientProvider`.
+- Добавлены/проверены `ChatSession`, `SessionRepository`, `InMemorySessionRepository`, `SessionService`.
+- Добавлены/проверены `ChatService` и события `ChatStartedEvent`, `ChatCompletedEvent`, `ChatFailedEvent`.
+- Пользователь сообщил результат `mvn clean test`: 175 тестов, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS.
+- Этап 1 остаётся PARTIAL: `Main` пока не переведён на thin bootstrap и Console Frontend ещё не реализован.
+
+### 2026-12-14 — Tool capabilities и политики (текущий набор изменений)
+
+- Добавлены `ToolCapability`, `ToolPolicy`, `ToolPermissionDeniedException`.
+- Инструменты классифицируются fail-closed по стабильному имени function; custom tools должны явно переопределять `capability()`.
+- `ToolRegistry` фильтрует definitions по политике и повторно проверяет capability при dispatch.
+- `Agent` принимает `ToolPolicy`; старый конструктор сохраняет поведение AGENT для совместимости.
+- Добавлены тесты политик, dispatch и защиты PLAN от прямого write tool call.
+- Maven-проверка этого набора ожидает выполнения пользователем; статус Stage 2 остаётся PARTIAL.
 
 ---
 
 ## 7. Шаблон записи нового шага
-
-Добавлять запись после завершения каждого логического этапа:
 
 ```text
 ### YYYY-MM-DD — Краткое название шага
