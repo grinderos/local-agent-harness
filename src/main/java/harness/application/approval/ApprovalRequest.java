@@ -1,0 +1,82 @@
+package harness.application.approval;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/** Immutable, frontend-independent description of an operation awaiting approval. */
+public record ApprovalRequest(
+        ApprovalType type,
+        String summary,
+        Map<String, String> details
+) {
+
+    public ApprovalRequest {
+        Objects.requireNonNull(type, "Approval type must not be null");
+        if (summary == null || summary.isBlank()) {
+            throw new IllegalArgumentException("Approval summary must not be empty");
+        }
+        summary = summary.trim();
+        Objects.requireNonNull(details, "Approval details must not be null");
+
+        Map<String, String> copy = new LinkedHashMap<>();
+        details.forEach((key, value) -> {
+            if (key == null || key.isBlank()) {
+                throw new IllegalArgumentException("Approval detail key must not be empty");
+            }
+            Objects.requireNonNull(value, "Approval detail value must not be null");
+            copy.put(key.trim(), value);
+        });
+        details = Collections.unmodifiableMap(copy);
+    }
+
+    public static ApprovalRequest deleteFile(String relativePath) {
+        requireText(relativePath, "Relative file path");
+        return new ApprovalRequest(
+                ApprovalType.DELETE_FILE,
+                "Delete a file from the workspace",
+                Map.of("path", relativePath)
+        );
+    }
+
+    public static ApprovalRequest runMaven(String goal, String command, Path workingDirectory, Duration timeout) {
+        requireText(goal, "Maven goal");
+        requireText(command, "Maven command");
+        Objects.requireNonNull(workingDirectory, "Working directory must not be null");
+        Objects.requireNonNull(timeout, "Maven timeout must not be null");
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("Maven timeout must be greater than zero");
+        }
+
+        return new ApprovalRequest(
+                ApprovalType.RUN_MAVEN,
+                "Run a Maven build in the workspace",
+                Map.of(
+                        "goal", goal,
+                        "command", command,
+                        "workingDirectory", workingDirectory.toString(),
+                        "timeout", timeout.toSeconds() + " seconds"
+                )
+        );
+    }
+
+    /** Reserved for the TaskManager flow; plan approval is wired in the planning stage. */
+    public static ApprovalRequest executePlan(String task, String plan) {
+        requireText(task, "Task description");
+        requireText(plan, "Plan description");
+        return new ApprovalRequest(
+                ApprovalType.EXECUTE_PLAN,
+                "Approve the implementation plan before changing files",
+                Map.of("task", task, "plan", plan)
+        );
+    }
+
+    private static void requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be empty");
+        }
+    }
+}
