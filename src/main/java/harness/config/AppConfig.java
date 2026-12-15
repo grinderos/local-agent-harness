@@ -10,8 +10,19 @@ import java.util.Objects;
 public record AppConfig(
         ModelSettings defaultModelSettings,
         Path defaultWorkspace,
-        int maxAgentIterations
+        int maxAgentIterations,
+        int maxRequestContextChars,
+        int maxToolResultChars
 ) {
+
+    public static final int DEFAULT_MAX_REQUEST_CONTEXT_CHARS = 100_000;
+    public static final int DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
+
+    /** Retained for callers that construct configuration directly in tests or integrations. */
+    public AppConfig(ModelSettings defaultModelSettings, Path defaultWorkspace, int maxAgentIterations) {
+        this(defaultModelSettings, defaultWorkspace, maxAgentIterations,
+                DEFAULT_MAX_REQUEST_CONTEXT_CHARS, DEFAULT_MAX_TOOL_RESULT_CHARS);
+    }
 
     public AppConfig {
         Objects.requireNonNull(defaultModelSettings, "Default model settings must not be null");
@@ -21,6 +32,14 @@ public record AppConfig(
 
         if (maxAgentIterations <= 0) {
             throw new IllegalArgumentException("Max agent iterations must be greater than zero");
+        }
+        if (maxRequestContextChars < 1_024) {
+            throw new IllegalArgumentException("Maximum request context size must be at least 1024 characters");
+        }
+        if (maxToolResultChars < 128 || maxToolResultChars > maxRequestContextChars) {
+            throw new IllegalArgumentException(
+                    "Maximum tool result size must be at least 128 and no greater than the request context size"
+            );
         }
     }
 
@@ -33,7 +52,8 @@ public record AppConfig(
      * Separated from load() to make configuration parsing deterministic and testable.
      * Supported variables: HARNESS_PROVIDER, HARNESS_ENDPOINT, HARNESS_MODEL,
      * HARNESS_API_KEY_ENV, HARNESS_CONNECT_TIMEOUT_SECONDS, HARNESS_REQUEST_TIMEOUT_SECONDS,
-     * HARNESS_WORKSPACE and HARNESS_MAX_AGENT_ITERATIONS.
+     * HARNESS_WORKSPACE, HARNESS_MAX_AGENT_ITERATIONS, HARNESS_MAX_REQUEST_CONTEXT_CHARS
+     * and HARNESS_MAX_TOOL_RESULT_CHARS.
      */
     public static AppConfig fromEnvironment(Map<String, String> environment, Path workingDirectory) {
         Objects.requireNonNull(environment, "Environment must not be null");
@@ -81,8 +101,13 @@ public record AppConfig(
         ));
 
         int maxAgentIterations = parsePositiveInt(environment, "HARNESS_MAX_AGENT_ITERATIONS", 50);
+        int maxRequestContextChars = parsePositiveInt(
+                environment, "HARNESS_MAX_REQUEST_CONTEXT_CHARS", DEFAULT_MAX_REQUEST_CONTEXT_CHARS);
+        int maxToolResultChars = parsePositiveInt(
+                environment, "HARNESS_MAX_TOOL_RESULT_CHARS", DEFAULT_MAX_TOOL_RESULT_CHARS);
 
-        return new AppConfig(modelSettings, workspace, maxAgentIterations);
+        return new AppConfig(
+                modelSettings, workspace, maxAgentIterations, maxRequestContextChars, maxToolResultChars);
     }
 
     private static String valueOrDefault(Map<String, String> environment, String name, String defaultValue) {

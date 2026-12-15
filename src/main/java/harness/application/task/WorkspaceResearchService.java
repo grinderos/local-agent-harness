@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.context.ContextManager;
 import harness.agent.Agent;
 import harness.agent.AgentRunResult;
 import harness.agent.event.AgentExecutionListener;
@@ -29,6 +30,7 @@ public final class WorkspaceResearchService {
     private final WorkspaceToolRegistryFactory toolRegistryFactory;
     private final int maxIterations;
     private final AgentExecutionListener executionListener;
+    private final ContextManager contextManager;
     private final ConcurrentMap<harness.config.ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
     public WorkspaceResearchService(
@@ -45,6 +47,16 @@ public final class WorkspaceResearchService {
             int maxIterations,
             AgentExecutionListener executionListener
     ) {
+        this(chatClientProvider, toolRegistryFactory, maxIterations, executionListener, ContextManager.defaults());
+    }
+
+    public WorkspaceResearchService(
+            ChatClientProvider chatClientProvider,
+            WorkspaceToolRegistryFactory toolRegistryFactory,
+            int maxIterations,
+            AgentExecutionListener executionListener,
+            ContextManager contextManager
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.toolRegistryFactory = Objects.requireNonNull(toolRegistryFactory, "Tool registry factory must not be null");
         if (maxIterations <= 0) {
@@ -52,6 +64,7 @@ public final class WorkspaceResearchService {
         }
         this.maxIterations = maxIterations;
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
     /**
@@ -82,7 +95,8 @@ public final class WorkspaceResearchService {
                 maxIterations,
                 ToolPolicy.forMode(RunMode.PLAN),
                 session.id(),
-                executionListener
+                executionListener,
+                contextManager
         );
 
         AgentRunResult run = researcher.runWithResult(buildResearchPrompt(session, userTask));

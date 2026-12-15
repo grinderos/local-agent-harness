@@ -1,5 +1,6 @@
 package harness.application.chat;
 
+import harness.agent.context.ContextManager;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.event.ApplicationEvent;
@@ -29,11 +30,12 @@ public class ChatService {
     private final SessionService sessionService;
     private final ChatClientProvider chatClientProvider;
     private final ApplicationEventPublisher eventPublisher;
+    private final ContextManager contextManager;
     private final ConcurrentMap<ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
     private final Set<UUID> activeSessions = ConcurrentHashMap.newKeySet();
 
     public ChatService(SessionService sessionService, ChatClientProvider chatClientProvider) {
-        this(sessionService, chatClientProvider, ApplicationEventPublisher.noOp());
+        this(sessionService, chatClientProvider, ApplicationEventPublisher.noOp(), ContextManager.defaults());
     }
 
     public ChatService(
@@ -41,9 +43,19 @@ public class ChatService {
             ChatClientProvider chatClientProvider,
             ApplicationEventPublisher eventPublisher
     ) {
+        this(sessionService, chatClientProvider, eventPublisher, ContextManager.defaults());
+    }
+
+    public ChatService(
+            SessionService sessionService,
+            ChatClientProvider chatClientProvider,
+            ApplicationEventPublisher eventPublisher,
+            ContextManager contextManager
+    ) {
         this.sessionService = Objects.requireNonNull(sessionService, "Session service must not be null");
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "Event publisher must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
     /**
@@ -67,8 +79,7 @@ public class ChatService {
                 throw new IllegalStateException("ChatService supports CHAT mode only; current mode is " + session.mode());
             }
 
-            ChatSession sessionWithUserMessage = sessionService.appendMessage(sessionId, ChatMessage.user(content));
-            publish(ChatStartedEvent.now(sessionId));
+            ChatSession sessionWithUserMessage = session.appendMessage(ChatMessage.user(content));
 
             ChatClient client = clients.computeIfAbsent(
                     sessionWithUserMessage.modelSettings(),
@@ -84,6 +95,11 @@ public class ChatService {
                     false,
                     List.of()
             );
+
+            // Reject oversized history before persisting this turn; the session remains usable.
+            contextManager.validateRequest(request, "CHAT history");
+            sessionService.appendMessage(sessionId, ChatMessage.user(content));
+            publish(ChatStartedEvent.now(sessionId));
 
             ChatResponse response = client.chat(request);
             ChatMessage assistantMessage = validateResponse(response);

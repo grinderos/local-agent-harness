@@ -1,5 +1,6 @@
 package harness.agent;
 
+import harness.agent.context.ContextManager;
 import harness.agent.event.AgentExecutionEvent;
 import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
@@ -34,6 +35,7 @@ public class Agent {
     private final ToolPolicy toolPolicy;
     private final UUID sessionId;
     private final AgentExecutionListener executionListener;
+    private final ContextManager contextManager;
 
     /** Creates an agent with the full AGENT tool policy for backwards compatibility. */
     public Agent(ChatClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
@@ -53,12 +55,27 @@ public class Agent {
             UUID sessionId,
             AgentExecutionListener executionListener
     ) {
+        this(client, toolRegistry, model, maxIterations, toolPolicy, sessionId,
+                executionListener, ContextManager.defaults());
+    }
+
+    public Agent(
+            ChatClient client,
+            ToolRegistry toolRegistry,
+            String model,
+            int maxIterations,
+            ToolPolicy toolPolicy,
+            UUID sessionId,
+            AgentExecutionListener executionListener,
+            ContextManager contextManager
+    ) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.toolRegistry = Objects.requireNonNull(toolRegistry, "Tool registry must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
         this.toolPolicy = Objects.requireNonNull(toolPolicy, "Tool policy must not be null");
         this.sessionId = sessionId;
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
 
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("maxIterations must be greater than zero");
@@ -106,6 +123,7 @@ public class Agent {
 
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
+            contextManager.validateRequest(request, "Agent");
             ChatMessage assistantMessage = client.chat(request).message();
             if (assistantMessage == null) {
                 throw new IOException("Agent received an empty assistant message");
@@ -134,6 +152,12 @@ public class Agent {
                 );
             }
 
+            // Validate model-produced tool arguments before dispatching any requested operation.
+            contextManager.validateRequest(
+                    new ChatRequest(model, messages, false, toolDefinitions),
+                    "Agent tool dispatch"
+            );
+
             for (ToolCall toolCall : toolCalls) {
                 ToolExecution execution = executeToolCall(toolCall, iteration);
                 if (execution.dispatchedSuccessfully()) {
@@ -157,14 +181,14 @@ public class Agent {
         }
 
         String summary = summarizeToolArguments(function.name(), function.arguments());
-        String arguments = String.valueOf(function.arguments());
+        String arguments = contextManager.limitDiagnosticText(String.valueOf(function.arguments()));
         publish(new AgentExecutionEvent(
                 sessionId, AgentExecutionEvent.Type.TOOL_STARTED, iteration, maxIterations,
                 toolCall.id(), function.name(), summary, arguments, null, false, Instant.now()
         ));
 
         try {
-            String result = toolRegistry.execute(toolCall, toolPolicy);
+            String result = contextManager.limitToolResult(toolRegistry.execute(toolCall, toolPolicy));
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
                     toolCall.id(), function.name(), summary, arguments,
@@ -175,7 +199,7 @@ public class Agent {
             String errorMessage = exception.getMessage() != null
                     ? exception.getMessage()
                     : exception.getClass().getSimpleName();
-            String result = "Tool execution failed: " + errorMessage;
+            String result = contextManager.limitToolResult("Tool execution failed: " + errorMessage);
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
                     toolCall.id(), function.name(), summary, arguments,

@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.context.ContextManager;
 import harness.agent.Agent;
 import harness.agent.AgentRunResult;
 import harness.agent.event.AgentExecutionListener;
@@ -25,6 +26,7 @@ public final class AgentTaskServiceFactory {
     private final WorkspaceToolRegistryFactory toolRegistryFactory;
     private final int maxIterations;
     private final AgentExecutionListener executionListener;
+    private final ContextManager contextManager;
     private final ConcurrentMap<ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
     public AgentTaskServiceFactory(
@@ -41,6 +43,16 @@ public final class AgentTaskServiceFactory {
             int maxIterations,
             AgentExecutionListener executionListener
     ) {
+        this(chatClientProvider, toolRegistryFactory, maxIterations, executionListener, ContextManager.defaults());
+    }
+
+    public AgentTaskServiceFactory(
+            ChatClientProvider chatClientProvider,
+            WorkspaceToolRegistryFactory toolRegistryFactory,
+            int maxIterations,
+            AgentExecutionListener executionListener,
+            ContextManager contextManager
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.toolRegistryFactory = Objects.requireNonNull(toolRegistryFactory, "Tool registry factory must not be null");
         if (maxIterations <= 0) {
@@ -48,6 +60,7 @@ public final class AgentTaskServiceFactory {
         }
         this.maxIterations = maxIterations;
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
     /**
@@ -104,7 +117,8 @@ public final class AgentTaskServiceFactory {
                 maxIterations,
                 ToolPolicy.forMode(session.mode()),
                 session.id(),
-                executionListener
+                executionListener,
+                contextManager
         );
     }
 }

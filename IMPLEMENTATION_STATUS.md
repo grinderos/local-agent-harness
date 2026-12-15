@@ -1,7 +1,7 @@
 # Local Agent Harness — журнал реализации
 
 **Дата первичной фиксации:** 2026-12-13  
-**Последнее обновление:** 2026-12-14  
+**Последнее обновление:** 2026-12-15  
 **План разработки:** [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)  
 **Назначение:** фактическое состояние проекта, выполненные шаги, незакрытые ограничения и результаты проверок.
 
@@ -15,9 +15,9 @@
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
 | Default branch | `develop` |
-| Рабочая ветка | `feature/console-frontend` |
-| Базовый HEAD для текущего hotfix | `2d60578c8e20d67b6a51a0ebed24b6c0e54d41eb` |
-| HEAD `develop` на момент последней проверки | `16ea64eb56c846b89f7a600a757515a1dafa83d9` |
+| Рабочая ветка | `feature/context-control` |
+| Базовый HEAD для текущего шага | `bc5df0e770d8c702551bbb03b630b0ccf9bac9d7` |
+| HEAD `develop` на момент последней проверки | `bc5df0e770d8c702551bbb03b630b0ccf9bac9d7` |
 | Версия проекта | `1.6.0` — не изменять в рамках hotfix |
 | Java release | `25` |
 | Build tool | Maven |
@@ -26,14 +26,14 @@
 
 ### Последний результат Maven, сообщённый пользователем
 
-Пользователь подтвердил после применения hotfix с Agent completion и compact execution trace на HEAD `2d60578c8e20d67b6a51a0ebed24b6c0e54d41eb`:
+Пользователь подтвердил на последнем коммите `feature/console-frontend` перед merge в `develop`:
 
 ```text
-Tests run: 242, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 245, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Новый hotfix по устойчивости `apply_patch` к LF/CRLF ещё не применён пользователем; его ожидаемый результат — 245 тестов при неизменных 0 failures, 0 errors и 1 skipped.
+Один тест пропускается из-за ограничения создания symbolic link в Windows-среде. Результат относится к коду, включённому в `develop` commit `bc5df0e`.
 
 ### Ручная проверка Stage 4, сообщённая пользователем
 
@@ -67,8 +67,8 @@ BUILD SUCCESS
 | Console Modes 3B | `/mode`, `/new [mode]`, маршрутизация CHAT / PLAN / AGENT, workspace-specific registry | DONE — пользователь сообщил 225 passing tests |
 | Порядок сессий | Tie-break по последнему факту сохранения при равном `Instant` | DONE — включено в 225 passing tests |
 | Provider selection в Console tests | Fake clients резолвятся по `ModelSettings` | DONE — включено в 225 passing tests |
-| Stage 4 автоматические тесты | Workspace research, Planner findings, TaskManager state machine и events | DONE по пользовательскому результату 238 passing tests |
-| Stage 4 ручной workflow | PLAN research, AGENT reject и AGENT approve на реальном workspace | DONE по сообщённым сценариям; отдельные отмены операций ещё не проверены |
+| Stage 4 автоматические тесты | Workspace research, Planner findings, TaskManager state machine, Agent completion и ApplyPatch line endings | DONE — пользователь сообщил 245 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 4 ручной workflow | PLAN research, AGENT reject/approve, apply_patch на реальном Windows workspace | DONE по сообщённым сценариям |
 
 ---
 
@@ -94,16 +94,18 @@ BUILD SUCCESS
 |---|---|---|
 | Полная история внутренних Agent tool calls | PARTIAL — transient structured events; нет persistent history | 4–5 |
 | Отдельное post-execution verification | NOT STARTED | 4–5 |
-| Context manager / ограничение истории и tool outputs | NOT STARTED | 5 |
+| Context manager / ограничение истории и tool outputs | IN PROGRESS — текущий patch добавляет char budgets и tool-result truncation; требуется Maven/ручная проверка | 5.1 |
 | Task budget, cancellation, повторные tool calls | NOT STARTED | 5 |
 | End-to-end тесты полного AGENT workflow на тестовом workspace | PARTIAL — есть unit сценарии и ручной прогон на внешнем Java workspace | 5–6 |
 | Gate готовности к самостоятельной разработке Harness | NOT PASSED | 6 |
+| Multi-workspace / multi-repository, file-set comparisons and YAML key merge | PLANNED — added to roadmap; no implementation | 10 |
 | Persistent sessions / task storage | NOT STARTED | 7 |
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
 | `jpackage` Windows distribution | NOT STARTED | 9 |
 
 **Этап 3 — DONE** по пользовательскому результату `225 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.  
-**Этап 4 — PARTIAL**: автоматические тесты (242) и основные ручные сценарии PLAN/AGENT пройдены. Новый hotfix повышает устойчивость `apply_patch` к разным окончаниям строк; Stage 4 можно закрыть после Maven-прогона (ожидается 245 тестов) и ручной проверки патчей на Windows workspace.
+**Этап 4 — DONE**: пользователь сообщил `245 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`; ручной сценарий AGENT с `apply_patch`, Delete approval и Maven approval завершился успешно.  
+**Этап 5 — IN PROGRESS**: шаг 5.1 добавляет character-based context limits; автоматические тесты нового шага и полный Maven suite ещё должны быть выполнены пользователем.
 
 ---
 
@@ -120,8 +122,9 @@ BUILD SUCCESS
 - [ ] Есть лимиты контекста, tool output, времени и операций на задачу.
 - [ ] Долгие операции можно отменить.
 - [ ] Пользователь может просмотреть diff и итоговый отчёт перед принятием изменений.
-- [x] Прохождение max iterations приводит к FAILED, а не к ложному COMPLETED — пользователь подтвердил 242 passing tests.
-- [ ] `apply_patch` сопоставляет LF/CRLF без потери исходного стиля строк — regression tests добавлены в текущий hotfix, ожидают Maven-прогона на Java 25.
+- [x] Прохождение max iterations приводит к FAILED, а не к ложному COMPLETED — покрыто и прошло в suite из 245 тестов.
+- [x] `apply_patch` сопоставляет LF/CRLF без потери исходного стиля строк — покрыто и прошло в suite из 245 тестов; ручная проверка подтверждена пользователем.
+- [ ] Лимит размера контекста и tool outputs действует для CHAT, Planner, Research и Agent — текущий patch; ожидает Maven/Java 25 проверки.
 
 Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического сценария. Наличие отдельных компонентов не означает автоматического прохождения Gate.
 
@@ -191,6 +194,16 @@ BUILD SUCCESS
 - Целевые 19 методов `ApplyPatchToolTest` прошли в локальном изолированном запуске на JDK 21 с JUnit/API-заглушками. Это не заменяет Maven/JUnit запуск в проекте.
 - Ожидаемый полный suite: 245 тестов, 0 failures, 0 errors, 1 skipped. Требуется пользовательский `mvn clean test` на Java 25 и ручная проверка в Windows workspace.
 - Версия остаётся `1.6.0`; GitHub не изменялся.
+
+### 2026-12-15 — Stage 4 закрыт; начало Stage 5.1 Context Control
+
+- `feature/console-frontend` объединена в `develop` через PR #10; новая рабочая ветка `feature/context-control` создана от merge commit `bc5df0e770d8c702551bbb03b630b0ccf9bac9d7`.
+- Пользователь сообщил полный результат `245 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25. Stage 4 помечен DONE.
+- Текущий patch вводит character-based ограничения сериализованного `ChatRequest` (включая message history и tool definitions) и максимальный размер каждого tool result; `CHAT`, Planner, Workspace Research и Agent используют общий `ContextManager`.
+- При превышении общего request budget Harness отклоняет запрос до вызова модели; не удаляет молча середину истории и не разрывает пары assistant tool call/tool result. Для CHAT пользовательское сообщение, превышающее budget, не сохраняется в сессии.
+- Tool results и диагностические arguments обрезаются с явным маркером; сохраняются начало и конец вывода. Автоматическая compaction/summarization остаётся шагом 5.2.
+- Добавлены 12 тестов. Ожидаемый suite после patch: 257 tests, 0 failures, 0 errors, 1 skipped; Maven на Java 25 ещё не выполнялся.
+- В `DEVELOPMENT_PLAN.md` добавлен будущий multi-workspace/multi-repository сценарий, включая безопасное сравнение YAML key paths и approval-gated перенос только отсутствующих ключей. Это roadmap item, не часть текущего implementation.
 
 ---
 

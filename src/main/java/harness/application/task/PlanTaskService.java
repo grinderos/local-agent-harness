@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.context.ContextManager;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
@@ -18,17 +19,27 @@ public final class PlanTaskService {
 
     private final ChatClientProvider chatClientProvider;
     private final WorkspaceResearchService workspaceResearchService;
+    private final ContextManager contextManager;
     private final ConcurrentMap<ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
     public PlanTaskService(
             ChatClientProvider chatClientProvider,
             WorkspaceResearchService workspaceResearchService
     ) {
+        this(chatClientProvider, workspaceResearchService, ContextManager.defaults());
+    }
+
+    public PlanTaskService(
+            ChatClientProvider chatClientProvider,
+            WorkspaceResearchService workspaceResearchService,
+            ContextManager contextManager
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.workspaceResearchService = Objects.requireNonNull(
                 workspaceResearchService,
                 "Workspace research service must not be null"
         );
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
     public WorkspaceResearchResult researchWorkspace(ChatSession session, String userTask) throws IOException {
@@ -52,7 +63,7 @@ public final class PlanTaskService {
                         "Chat client provider returned null"
                 )
         );
-        return new TaskPlanner(client, client.model()).createPlan(userTask, research.summary());
+        return new TaskPlanner(client, client.model(), contextManager).createPlan(userTask, research.summary());
     }
 
 }

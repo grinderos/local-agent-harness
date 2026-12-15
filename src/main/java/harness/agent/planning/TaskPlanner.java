@@ -1,5 +1,6 @@
 package harness.agent.planning;
 
+import harness.agent.context.ContextManager;
 import harness.api.ChatClient;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
@@ -77,10 +78,16 @@ public class TaskPlanner {
 
     private final ChatClient client;
     private final String model;
+    private final ContextManager contextManager;
 
     public TaskPlanner(ChatClient client, String model) {
+        this(client, model, ContextManager.defaults());
+    }
+
+    public TaskPlanner(ChatClient client, String model, ContextManager contextManager) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
     /** Creates a plan without workspace context. Kept for focused planner tests and compatibility. */
@@ -114,6 +121,7 @@ public class TaskPlanner {
                 ChatMessage.user(planningInput)
         );
         ChatRequest request = new ChatRequest(model, messages, false, List.of(PLAN_TOOL));
+        contextManager.validateRequest(request, "Planner");
         ChatResponse response = client.chat(request);
 
         if (response == null || response.message() == null) {
