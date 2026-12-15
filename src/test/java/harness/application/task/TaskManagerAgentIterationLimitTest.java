@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.budget.TaskBudgetSettings;
 import harness.api.ChatClient;
 import harness.application.approval.ApprovalHandler;
 import harness.application.event.ApplicationEvent;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,8 +65,16 @@ class TaskManagerAgentIterationLimitTest {
         AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(provider, registryFactory, 5);
         InMemoryTaskRepository repository = new InMemoryTaskRepository();
         List<ApplicationEvent> events = new ArrayList<>();
+        // This test targets the Agent iteration cap, not repeated-call protection.
+        // Raise the per-identical-call allowance so the same unknown tool can be
+        // returned through all four dispatchable iterations.
         TaskManager manager = new TaskManager(
-                planTaskService, agentFactory, approveAll, repository, events::add
+                planTaskService,
+                agentFactory,
+                approveAll,
+                repository,
+                events::add,
+                new TaskBudgetSettings(Duration.ofMinutes(5), 100, 5)
         );
         ChatSession session = ChatSession.create(
                 RunMode.AGENT, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA)

@@ -1,5 +1,6 @@
 package harness.agent;
 
+import harness.agent.budget.TaskBudget;
 import harness.agent.context.ContextManager;
 import harness.agent.context.ConversationCompactor;
 import harness.agent.event.AgentExecutionEvent;
@@ -9,6 +10,7 @@ import harness.api.ChatClient;
 import harness.config.RunMode;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
+import harness.model.ChatResponse;
 import harness.model.FunctionCall;
 import harness.model.ToolCall;
 import harness.model.ToolDefinition;
@@ -40,6 +42,7 @@ public class Agent {
     private final AgentExecutionListener executionListener;
     private final ContextManager contextManager;
     private final ConversationCompactor conversationCompactor;
+    private final TaskBudget taskBudget;
 
     /**
      * Creates an agent with the full AGENT tool policy for backwards compatibility.
@@ -75,6 +78,21 @@ public class Agent {
             AgentExecutionListener executionListener,
             ContextManager contextManager
     ) {
+        this(client, toolRegistry, model, maxIterations, toolPolicy, sessionId,
+                executionListener, contextManager, TaskBudget.unlimited());
+    }
+
+    public Agent(
+            ChatClient client,
+            ToolRegistry toolRegistry,
+            String model,
+            int maxIterations,
+            ToolPolicy toolPolicy,
+            UUID sessionId,
+            AgentExecutionListener executionListener,
+            ContextManager contextManager,
+            TaskBudget taskBudget
+    ) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.toolRegistry = Objects.requireNonNull(toolRegistry, "Tool registry must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
@@ -82,6 +100,7 @@ public class Agent {
         this.sessionId = sessionId;
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
+        this.taskBudget = Objects.requireNonNull(taskBudget, "Task budget must not be null");
         this.conversationCompactor = new ConversationCompactor(this.contextManager);
 
         if (maxIterations <= 0) {
@@ -90,30 +109,22 @@ public class Agent {
         this.maxIterations = maxIterations;
     }
 
-    /**
-     * Runs the agent for a user task.
-     */
+    /** Runs the agent for a user task. */
     public String run(String userMessage) throws IOException {
         return runWithResult(userMessage, null).response();
     }
 
-    /**
-     * Runs the agent with an optional pre-generated plan.
-     */
+    /** Runs the agent with an optional pre-generated plan. */
     public String run(String userMessage, AgentPlan plan) throws IOException {
         return runWithResult(userMessage, plan).response();
     }
 
-    /**
-     * Runs the agent and returns successful tool dispatches for workflow-level verification.
-     */
+    /** Runs the agent and returns successful tool dispatches for workflow-level verification. */
     public AgentRunResult runWithResult(String userMessage) throws IOException {
         return runWithResult(userMessage, null);
     }
 
-    /**
-     * Runs the agent with an optional plan and returns successful tool dispatches.
-     */
+    /** Runs the agent with an optional plan and returns successful tool dispatches. */
     public AgentRunResult runWithResult(String userMessage, AgentPlan plan) throws IOException {
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
@@ -125,7 +136,7 @@ public class Agent {
             initialMessage += """
                     Execution plan generated before execution:
                     %s
-                    
+
                     Follow the plan in the specified order.
                     If you discover that a step needs adjustment,
                     use your judgment while keeping the original task as the goal.
@@ -137,13 +148,23 @@ public class Agent {
         List<String> executedToolNames = new ArrayList<>();
 
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
+            taskBudget.checkTimeLimit("Agent model request");
             messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
                     messages, client, model, toolDefinitions));
+            taskBudget.checkTimeLimit("Agent model request preparation");
+
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
             contextManager.validateRequest(request, "Agent");
-            ChatMessage assistantMessage = client.chat(request).message();
-            if (assistantMessage == null) {
-                throw new IOException("Agent received an empty assistant message");
+            ChatResponse response = client.chat(request);
+            taskBudget.checkTimeLimit("Agent model response");
+
+            if (response == null || response.message() == null) {
+                throw new IOException("Agent received an empty assistant response");
+            }
+
+            ChatMessage assistantMessage = response.message();
+            if (!"assistant".equals(assistantMessage.role())) {
+                throw new IOException("Agent received a response with an unexpected message role");
             }
             messages.add(assistantMessage);
 
@@ -170,6 +191,7 @@ public class Agent {
             }
 
             // Validate model-produced tool arguments before dispatching any requested operation.
+            taskBudget.checkTimeLimit("Agent tool dispatch preparation");
             messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
                     messages, client, model, toolDefinitions));
             contextManager.validateRequest(
@@ -177,7 +199,12 @@ public class Agent {
                     "Agent tool dispatch"
             );
 
+            // Reserve the complete batch first: a partial batch must not execute if the
+            // remaining task operation budget cannot accommodate every requested call.
+            taskBudget.reserveToolCalls(toolCalls, "Agent tool dispatch");
+
             for (ToolCall toolCall : toolCalls) {
+                taskBudget.checkTimeLimit("Agent tool dispatch");
                 ToolExecution execution = executeToolCall(toolCall, iteration);
                 if (execution.dispatchedSuccessfully()) {
                     executedToolNames.add(toolCall.function().name());

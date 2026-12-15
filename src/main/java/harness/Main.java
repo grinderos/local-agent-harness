@@ -1,10 +1,12 @@
 package harness;
 
+import harness.agent.budget.TaskBudgetSettings;
+import harness.agent.context.ContextManager;
 import harness.api.ChatClientFactory;
 import harness.api.ChatClientProvider;
 import harness.application.approval.ApprovalHandler;
-import harness.application.event.ApplicationEventPublisher;
 import harness.application.chat.ChatService;
+import harness.application.event.ApplicationEventPublisher;
 import harness.application.message.ApplicationMessageService;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
@@ -12,7 +14,6 @@ import harness.application.task.PlanTaskService;
 import harness.application.task.TaskManager;
 import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
-import harness.agent.context.ContextManager;
 import harness.console.ConsoleApplication;
 import harness.console.approval.ConsoleApprovalHandler;
 import harness.console.event.ConsoleEventPublisher;
@@ -21,6 +22,7 @@ import harness.persistence.session.InMemorySessionRepository;
 import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
+import java.time.Duration;
 import java.util.Scanner;
 
 /** Application bootstrap. Interactive behavior remains in the Console Frontend. */
@@ -33,6 +35,11 @@ public final class Main {
         AppConfig appConfig = AppConfig.load();
         ContextManager contextManager = new ContextManager(
                 appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
+        TaskBudgetSettings taskBudgetSettings = new TaskBudgetSettings(
+                Duration.ofSeconds(appConfig.maxTaskDurationSeconds()),
+                appConfig.maxTaskToolCalls(),
+                appConfig.maxIdenticalToolCalls()
+        );
         SessionService sessionService = new SessionService(new InMemorySessionRepository(), appConfig);
         ChatClientProvider chatClientProvider = new ChatClientFactory();
 
@@ -67,7 +74,8 @@ public final class Main {
                 agentTaskServiceFactory,
                 approvalHandler,
                 new InMemoryTaskRepository(),
-                eventPublisher
+                eventPublisher,
+                taskBudgetSettings
         );
         ApplicationMessageService messageService = new ApplicationMessageService(
                 sessionService,

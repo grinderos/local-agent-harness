@@ -1,9 +1,12 @@
 package harness.application.task;
 
 import harness.agent.AgentRunResult;
+import harness.agent.budget.TaskBudget;
+import harness.agent.budget.TaskBudgetSettings;
 import harness.agent.planning.AgentPlan;
 import harness.application.approval.ApprovalHandler;
 import harness.application.approval.ApprovalRequest;
+import harness.application.approval.TaskBudgetApprovalHandler;
 import harness.application.event.ApplicationEventPublisher;
 import harness.application.event.TaskStateChangedEvent;
 import harness.application.session.ChatSession;
@@ -24,6 +27,7 @@ public final class TaskManager {
     private final ApprovalHandler approvalHandler;
     private final TaskRepository taskRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final TaskBudgetSettings taskBudgetSettings;
     private final Set<UUID> activeSessions = ConcurrentHashMap.newKeySet();
 
     public TaskManager(
@@ -33,7 +37,7 @@ public final class TaskManager {
             TaskRepository taskRepository
     ) {
         this(planTaskService, agentTaskServiceFactory, approvalHandler, taskRepository,
-                ApplicationEventPublisher.noOp());
+                ApplicationEventPublisher.noOp(), TaskBudgetSettings.defaults());
     }
 
     public TaskManager(
@@ -43,6 +47,18 @@ public final class TaskManager {
             TaskRepository taskRepository,
             ApplicationEventPublisher eventPublisher
     ) {
+        this(planTaskService, agentTaskServiceFactory, approvalHandler, taskRepository,
+                eventPublisher, TaskBudgetSettings.defaults());
+    }
+
+    public TaskManager(
+            PlanTaskService planTaskService,
+            AgentTaskServiceFactory agentTaskServiceFactory,
+            ApprovalHandler approvalHandler,
+            TaskRepository taskRepository,
+            ApplicationEventPublisher eventPublisher,
+            TaskBudgetSettings taskBudgetSettings
+    ) {
         this.planTaskService = Objects.requireNonNull(planTaskService, "Plan task service must not be null");
         this.agentTaskServiceFactory = Objects.requireNonNull(
                 agentTaskServiceFactory,
@@ -51,6 +67,7 @@ public final class TaskManager {
         this.approvalHandler = Objects.requireNonNull(approvalHandler, "Approval handler must not be null");
         this.taskRepository = Objects.requireNonNull(taskRepository, "Task repository must not be null");
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "Event publisher must not be null");
+        this.taskBudgetSettings = Objects.requireNonNull(taskBudgetSettings, "Task budget settings must not be null");
     }
 
     /**
@@ -66,17 +83,20 @@ public final class TaskManager {
     public TaskSnapshot createPlan(ChatSession session, String userTask) throws IOException {
         validateSessionAndTask(session, userTask, RunMode.PLAN);
         acquireSession(session.id());
+        TaskBudget taskBudget = taskBudgetSettings.newBudget();
         try {
             TaskSnapshot task = startTask(session, userTask);
             try {
+                taskBudget.checkTimeLimit("task startup");
                 task = transition(task, TaskState.RESEARCHING, "Inspecting workspace using read-only tools");
-                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask);
+                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask, taskBudget);
                 task = save(task.withResearch(research));
 
                 task = transition(task, TaskState.PLANNING, "Creating a plan from workspace findings");
-                AgentPlan plan = planTaskService.createPlan(session, userTask, research);
+                AgentPlan plan = planTaskService.createPlan(session, userTask, research, taskBudget);
                 task = save(task.withPlan(plan));
 
+                taskBudget.checkTimeLimit("plan completion");
                 return transition(task, TaskState.COMPLETED, "Read-only plan completed");
             } catch (IOException | RuntimeException exception) {
                 markFailed(task, exception);
@@ -91,21 +111,26 @@ public final class TaskManager {
     public TaskSnapshot executeAgentTask(ChatSession session, String userTask) throws IOException {
         validateSessionAndTask(session, userTask, RunMode.AGENT);
         acquireSession(session.id());
+        TaskBudget taskBudget = taskBudgetSettings.newBudget();
+        ApprovalHandler taskApprovalHandler = new TaskBudgetApprovalHandler(approvalHandler, taskBudget);
         try {
             TaskSnapshot task = startTask(session, userTask);
             try {
+                taskBudget.checkTimeLimit("task startup");
                 task = transition(task, TaskState.RESEARCHING, "Inspecting workspace using read-only tools");
-                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask);
+                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask, taskBudget);
                 task = save(task.withResearch(research));
 
                 task = transition(task, TaskState.PLANNING, "Creating an implementation plan from workspace findings");
-                AgentPlan plan = planTaskService.createPlan(session, userTask, research);
+                AgentPlan plan = planTaskService.createPlan(session, userTask, research, taskBudget);
                 task = save(task.withPlan(plan));
 
+                taskBudget.checkTimeLimit("plan approval");
                 task = transition(task, TaskState.WAITING_APPROVAL, "Waiting for user approval of the implementation plan");
-                boolean approved = approvalHandler.requestApproval(
+                boolean approved = taskApprovalHandler.requestApproval(
                         ApprovalRequest.executePlan(userTask, plan.toPromptText())
                 );
+                taskBudget.checkTimeLimit("after plan approval");
                 task = save(task.withPlanApproval(approved));
 
                 if (!approved) {
@@ -115,8 +140,9 @@ public final class TaskManager {
 
                 task = transition(task, TaskState.RUNNING, "Plan approved; Agent execution started");
                 AgentRunResult execution = agentTaskServiceFactory.executeApprovedTask(
-                        session, userTask, research, plan
+                        session, userTask, research, plan, taskBudget, taskApprovalHandler
                 );
+                taskBudget.checkTimeLimit("task completion");
                 if (!execution.completed()) {
                     throw new IOException("Agent execution did not complete within the configured iteration limit");
                 }

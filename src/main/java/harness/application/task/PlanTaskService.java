@@ -1,5 +1,6 @@
 package harness.application.task;
 
+import harness.agent.budget.TaskBudget;
 import harness.agent.context.ContextManager;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
@@ -43,11 +44,33 @@ public final class PlanTaskService {
     }
 
     public WorkspaceResearchResult researchWorkspace(ChatSession session, String userTask) throws IOException {
-        return workspaceResearchService.research(session, userTask);
+        return researchWorkspace(session, userTask, TaskBudget.unlimited());
+    }
+
+    public WorkspaceResearchResult researchWorkspace(
+            ChatSession session,
+            String userTask,
+            TaskBudget taskBudget
+    ) throws IOException {
+        Objects.requireNonNull(taskBudget, "Task budget must not be null");
+        taskBudget.checkTimeLimit("workspace research");
+        WorkspaceResearchResult result = workspaceResearchService.research(session, userTask, taskBudget);
+        taskBudget.checkTimeLimit("workspace research result");
+        return result;
     }
 
     public AgentPlan createPlan(ChatSession session, String userTask, WorkspaceResearchResult research) throws IOException {
+        return createPlan(session, userTask, research, TaskBudget.unlimited());
+    }
+
+    public AgentPlan createPlan(
+            ChatSession session,
+            String userTask,
+            WorkspaceResearchResult research,
+            TaskBudget taskBudget
+    ) throws IOException {
         Objects.requireNonNull(session, "Session must not be null");
+        Objects.requireNonNull(taskBudget, "Task budget must not be null");
         if (session.mode() != RunMode.PLAN && session.mode() != RunMode.AGENT) {
             throw new IllegalArgumentException("Planning requires a PLAN or AGENT session");
         }
@@ -63,7 +86,10 @@ public final class PlanTaskService {
                         "Chat client provider returned null"
                 )
         );
-        return new TaskPlanner(client, client.model(), contextManager).createPlan(userTask, research.summary());
+        taskBudget.checkTimeLimit("plan creation");
+        AgentPlan plan = new TaskPlanner(client, client.model(), contextManager, taskBudget)
+                .createPlan(userTask, research.summary());
+        taskBudget.checkTimeLimit("plan creation result");
+        return plan;
     }
-
 }
