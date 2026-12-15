@@ -37,7 +37,7 @@ class ChatServiceContextManagerTest {
             }
 
             @Override
-            public ChatResponse chat(ChatRequest request) throws IOException {
+            public ChatResponse chat(ChatRequest request) {
                 modelCalls.incrementAndGet();
                 return new ChatResponse(model(), ChatMessage.assistant("unused"), true);
             }

@@ -33,7 +33,8 @@ public final class ContextLimitExceededException extends IOException {
     private static String buildMessage(String phase, int actualChars, int maximumChars) {
         return "Request context limit exceeded during " + phase + ": "
                 + actualChars + " chars; configured maximum is " + maximumChars
-                + ". Automatic history compaction is not available yet. Start a new session or reduce the task context. "
+                + ". Harness cannot safely reduce this request without dropping protected current instructions "
+                + "or breaking an unfinished tool-call sequence. Shorten the current request or increase the configured budget. "
                 + "For AGENT tasks, inspect the workspace diff before retrying because earlier tool calls may have changed files.";
     }
 }

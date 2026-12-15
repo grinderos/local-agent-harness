@@ -68,7 +68,7 @@ class ContextManagerTest {
         assertEquals("unit test", exception.phase());
         assertTrue(exception.actualChars() > exception.maximumChars());
         assertEquals(256, exception.maximumChars());
-        assertTrue(exception.getMessage().contains("Start a new session"));
+        assertTrue(exception.getMessage().contains("Request context limit exceeded"));
     }
 
     @Test
