@@ -5,11 +5,7 @@ import harness.config.RunMode;
 import java.util.Objects;
 
 /** User-facing result produced by the mode-aware application message workflow. */
-public record SessionMessageResult(
-        RunMode mode,
-        Status status,
-        String content
-) {
+public record SessionMessageResult(RunMode mode, Status status, String content) {
 
     public SessionMessageResult {
         Objects.requireNonNull(mode, "Run mode must not be null");
@@ -21,6 +17,7 @@ public record SessionMessageResult(
 
     public enum Status {
         COMPLETED,
-        PLAN_REJECTED
+        PLAN_REJECTED,
+        CANCELLED
     }
 }

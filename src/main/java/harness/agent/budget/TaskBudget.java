@@ -2,6 +2,7 @@ package harness.agent.budget;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import harness.cancellation.CancellationToken;
 import harness.model.ToolCall;
 
 import java.io.IOException;
@@ -12,21 +13,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.HexFormat;
 import java.util.function.LongSupplier;
 
-/**
- * Mutable, task-scoped budget shared by workspace research, planning and execution.
- *
- * The deadline is cooperative: callers check it before and after synchronous operations.
- * A currently running HTTP request or external process is not forcibly interrupted here;
- * end-to-end cancellation is handled by the following cancellation stage.
- */
+/** Mutable, task-scoped budget shared by workspace research, planning and execution. */
 public final class TaskBudget {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -36,6 +31,7 @@ public final class TaskBudget {
     private final int maxIdenticalToolCalls;
     private final long startedAtNanos;
     private final LongSupplier nanoTime;
+    private final CancellationToken cancellationToken;
     private final Map<String, Integer> identicalCallCounts = new HashMap<>();
 
     private long pausedAtNanos;
@@ -44,7 +40,16 @@ public final class TaskBudget {
     private int toolCallsUsed;
 
     public TaskBudget(Duration maxDuration, int maxToolCalls, int maxIdenticalToolCalls) {
-        this(maxDuration, maxToolCalls, maxIdenticalToolCalls, System::nanoTime);
+        this(maxDuration, maxToolCalls, maxIdenticalToolCalls, System::nanoTime, CancellationToken.none());
+    }
+
+    public TaskBudget(
+            Duration maxDuration,
+            int maxToolCalls,
+            int maxIdenticalToolCalls,
+            CancellationToken cancellationToken
+    ) {
+        this(maxDuration, maxToolCalls, maxIdenticalToolCalls, System::nanoTime, cancellationToken);
     }
 
     TaskBudget(
@@ -52,6 +57,16 @@ public final class TaskBudget {
             int maxToolCalls,
             int maxIdenticalToolCalls,
             LongSupplier nanoTime
+    ) {
+        this(maxDuration, maxToolCalls, maxIdenticalToolCalls, nanoTime, CancellationToken.none());
+    }
+
+    TaskBudget(
+            Duration maxDuration,
+            int maxToolCalls,
+            int maxIdenticalToolCalls,
+            LongSupplier nanoTime,
+            CancellationToken cancellationToken
     ) {
         Objects.requireNonNull(maxDuration, "Maximum task duration must not be null");
         if (maxDuration.isZero() || maxDuration.isNegative()) {
@@ -61,11 +76,10 @@ public final class TaskBudget {
             throw new IllegalArgumentException("Maximum task tool calls must be greater than zero");
         }
         if (maxIdenticalToolCalls <= 0) {
-            throw new IllegalArgumentException(
-                    "Maximum identical tool calls must be greater than zero"
-            );
+            throw new IllegalArgumentException("Maximum identical tool calls must be greater than zero");
         }
         this.nanoTime = Objects.requireNonNull(nanoTime, "Clock must not be null");
+        this.cancellationToken = Objects.requireNonNull(cancellationToken, "Cancellation token must not be null");
         try {
             this.maxDurationNanos = maxDuration.toNanos();
         } catch (ArithmeticException exception) {
@@ -78,27 +92,30 @@ public final class TaskBudget {
 
     /** Compatibility path for direct Agent/Planner use outside TaskManager-managed tasks. */
     public static TaskBudget unlimited() {
-        return new TaskBudget(Duration.ofNanos(Long.MAX_VALUE), Integer.MAX_VALUE, Integer.MAX_VALUE);
+        return new TaskBudget(Duration.ofNanos(Long.MAX_VALUE), Integer.MAX_VALUE,
+                Integer.MAX_VALUE, CancellationToken.none());
     }
 
-    /** Fails when the active execution time (excluding explicit pauses) has reached the deadline. */
+    public CancellationToken cancellationToken() {
+        return cancellationToken;
+    }
+
+    /** Checks cancellation first, then the active-time deadline. */
     public synchronized void checkTimeLimit(String phase) throws TaskBudgetExceededException {
         if (phase == null || phase.isBlank()) {
             throw new IllegalArgumentException("Task budget phase must not be empty");
         }
+        cancellationToken.throwIfCancellationRequested();
         long elapsed = elapsedNanos();
         if (elapsed >= maxDurationNanos) {
             throw new TaskBudgetExceededException(
-                    "Task time budget exceeded during " + phase + " (limit " + Duration.ofNanos(maxDurationNanos).toSeconds() + " seconds)"
+                    "Task time budget exceeded during " + phase + " (limit "
+                            + Duration.ofNanos(maxDurationNanos).toSeconds() + " seconds)"
             );
         }
     }
 
-    /**
-     * Reserves an entire assistant tool-call batch before any member is dispatched.
-     * This prevents a model response from partially executing merely because the
-     * remaining operation budget is smaller than the returned batch.
-     */
+    /** Reserves an entire assistant tool-call batch before any member is dispatched. */
     public synchronized void reserveToolCalls(List<ToolCall> calls, String phase) throws IOException {
         Objects.requireNonNull(calls, "Tool calls must not be null");
         if (calls.isEmpty()) {
@@ -114,7 +131,6 @@ public final class TaskBudget {
         }
 
         Map<String, Integer> pendingOccurrences = new LinkedHashMap<>();
-
         for (ToolCall call : calls) {
             if (call == null || call.function() == null
                     || call.function().name() == null || call.function().name().isBlank()) {
@@ -205,8 +221,7 @@ public final class TaskBudget {
     private Object canonicalize(Object value) {
         if (value instanceof Map<?, ?> map) {
             TreeMap<String, Object> canonical = new TreeMap<>();
-            map.forEach((key, nestedValue) ->
-                    canonical.put(String.valueOf(key), canonicalize(nestedValue)));
+            map.forEach((key, nestedValue) -> canonical.put(String.valueOf(key), canonicalize(nestedValue)));
             return canonical;
         }
         if (value instanceof Collection<?> collection) {

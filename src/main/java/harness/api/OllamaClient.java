@@ -1,6 +1,7 @@
 package harness.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import harness.cancellation.CancellationToken;
 import harness.model.ChatRequest;
 import harness.model.ChatResponse;
 
@@ -40,10 +41,7 @@ public class OllamaClient implements ChatClient {
         this.model = validateModel(model);
         this.requestTimeout = validateTimeout(requestTimeout, "Request timeout");
         Duration validatedConnectTimeout = validateTimeout(connectTimeout, "Connect timeout");
-
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(validatedConnectTimeout)
-                .build();
+        this.httpClient = HttpClient.newBuilder().connectTimeout(validatedConnectTimeout).build();
         this.objectMapper = new ObjectMapper();
     }
 
@@ -54,10 +52,16 @@ public class OllamaClient implements ChatClient {
 
     @Override
     public ChatResponse chat(ChatRequest request) throws IOException {
+        return chat(request, CancellationToken.none());
+    }
+
+    @Override
+    public ChatResponse chat(ChatRequest request, CancellationToken cancellationToken) throws IOException {
         Objects.requireNonNull(request, "Chat request must not be null");
+        Objects.requireNonNull(cancellationToken, "Cancellation token must not be null");
+        cancellationToken.throwIfCancellationRequested();
 
         String requestBody = objectMapper.writeValueAsString(request);
-
         HttpRequest httpRequest = HttpRequest.newBuilder()
                 .uri(endpoint)
                 .timeout(requestTimeout)
@@ -65,22 +69,16 @@ public class OllamaClient implements ChatClient {
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<String> httpResponse;
-        try {
-            httpResponse = httpClient.send(
-                    httpRequest,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Ollama request was interrupted", exception);
-        }
-
+        HttpResponse<String> httpResponse = CancellableHttp.send(
+                httpClient, httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8),
+                cancellationToken, "Ollama");
         if (httpResponse.statusCode() < 200 || httpResponse.statusCode() >= 300) {
             throw new IOException("Ollama returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
         }
-
-        return objectMapper.readValue(httpResponse.body(), ChatResponse.class);
+        cancellationToken.throwIfCancellationRequested();
+        ChatResponse response = objectMapper.readValue(httpResponse.body(), ChatResponse.class);
+        cancellationToken.throwIfCancellationRequested();
+        return response;
     }
 
     private static URI validateEndpoint(URI endpoint) {

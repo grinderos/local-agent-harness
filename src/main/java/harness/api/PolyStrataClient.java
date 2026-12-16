@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import harness.cancellation.CancellationToken;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
 import harness.model.ChatResponse;
@@ -66,10 +67,7 @@ public class PolyStrataClient implements ChatClient {
         this.apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey;
         this.requestTimeout = validateTimeout(requestTimeout, "Request timeout");
         Duration validatedConnectTimeout = validateTimeout(connectTimeout, "Connect timeout");
-
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(validatedConnectTimeout)
-                .build();
+        this.httpClient = HttpClient.newBuilder().connectTimeout(validatedConnectTimeout).build();
         this.objectMapper = new ObjectMapper();
     }
 
@@ -80,41 +78,40 @@ public class PolyStrataClient implements ChatClient {
 
     @Override
     public ChatResponse chat(ChatRequest request) throws IOException {
+        return chat(request, CancellationToken.none());
+    }
+
+    @Override
+    public ChatResponse chat(ChatRequest request, CancellationToken cancellationToken) throws IOException {
         Objects.requireNonNull(request, "Chat request must not be null");
+        Objects.requireNonNull(cancellationToken, "Cancellation token must not be null");
+        cancellationToken.throwIfCancellationRequested();
 
         if (request.stream()) {
             throw new IllegalArgumentException("Streaming responses are not supported by this client");
         }
 
         String requestBody = serializeRequest(request);
-
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(endpoint)
                 .timeout(requestTimeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8));
-
         if (apiKey != null) {
             requestBuilder.header("Authorization", "Bearer " + apiKey);
         }
 
-        HttpResponse<String> httpResponse;
-        try {
-            httpResponse = httpClient.send(
-                    requestBuilder.build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IOException("PolyStrata request was interrupted", exception);
-        }
-
+        HttpResponse<String> httpResponse = CancellableHttp.send(
+                httpClient, requestBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8),
+                cancellationToken, "PolyStrata");
         if (httpResponse.statusCode() < 200 || httpResponse.statusCode() >= 300) {
             throw new IOException("PolyStrata returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
         }
-
-        return parseResponse(httpResponse.body(), request.model());
+        cancellationToken.throwIfCancellationRequested();
+        ChatResponse response = parseResponse(httpResponse.body(), request.model());
+        cancellationToken.throwIfCancellationRequested();
+        return response;
     }
 
     private String serializeRequest(ChatRequest request) throws IOException {
@@ -135,14 +132,12 @@ public class PolyStrataClient implements ChatClient {
                 appendMessage(messages, message);
             }
         }
-
         if (request.tools() != null && !request.tools().isEmpty()) {
             ArrayNode tools = root.putArray("tools");
             for (ToolDefinition definition : request.tools()) {
                 appendToolDefinition(tools, definition);
             }
         }
-
         return objectMapper.writeValueAsString(root);
     }
 
@@ -150,7 +145,6 @@ public class PolyStrataClient implements ChatClient {
         if (message == null || message.role() == null) {
             throw new IllegalArgumentException("Chat message and its role must not be null");
         }
-
         ObjectNode jsonMessage = messages.addObject();
         jsonMessage.put("role", message.role());
         if (message.content() == null) {
@@ -158,30 +152,25 @@ public class PolyStrataClient implements ChatClient {
         } else {
             jsonMessage.put("content", message.content());
         }
-
         if ("tool".equals(message.role())) {
             if (message.toolCallId() == null || message.toolCallId().isBlank()) {
                 throw new IllegalArgumentException("Tool message must contain tool_call_id");
             }
             jsonMessage.put("tool_call_id", message.toolCallId());
         }
-
         if (message.toolCalls() != null && !message.toolCalls().isEmpty()) {
             ArrayNode toolCalls = jsonMessage.putArray("tool_calls");
             for (ToolCall toolCall : message.toolCalls()) {
                 if (toolCall == null || toolCall.function() == null) {
                     throw new IllegalArgumentException("Invalid tool call in chat history");
                 }
-
                 ObjectNode jsonToolCall = toolCalls.addObject();
                 jsonToolCall.put("id", toolCall.id());
                 jsonToolCall.put("type", "function");
                 ObjectNode function = jsonToolCall.putObject("function");
                 function.put("name", toolCall.function().name());
-
                 Map<String, Object> arguments = toolCall.function().arguments() == null
-                        ? Map.of()
-                        : toolCall.function().arguments();
+                        ? Map.of() : toolCall.function().arguments();
                 function.put("arguments", objectMapper.writeValueAsString(arguments));
             }
         }
@@ -193,7 +182,6 @@ public class PolyStrataClient implements ChatClient {
         ObjectNode function = jsonTool.putObject("function");
         function.put("name", definition.function().name());
         function.put("description", definition.function().description());
-
         if (definition.function().parameters() == null) {
             function.putObject("parameters");
         } else {
@@ -207,19 +195,16 @@ public class PolyStrataClient implements ChatClient {
         if (!choices.isArray() || choices.isEmpty()) {
             throw new IOException("PolyStrata response does not contain any choices");
         }
-
         JsonNode message = choices.get(0).path("message");
         if (!message.isObject()) {
             throw new IOException("PolyStrata response does not contain an assistant message");
         }
-
         String role = message.path("role").asText("assistant");
         JsonNode contentNode = message.get("content");
         String content = contentNode == null || contentNode.isNull() ? null : contentNode.asText();
         List<ToolCall> toolCalls = parseToolCalls(message.path("tool_calls"));
         ChatMessage assistantMessage = new ChatMessage(role, content, null, null, null, toolCalls);
         String responseModel = root.path("model").asText(requestedModel);
-
         return new ChatResponse(responseModel, assistantMessage, true);
     }
 
@@ -227,21 +212,18 @@ public class PolyStrataClient implements ChatClient {
         if (!toolCallsNode.isArray() || toolCallsNode.isEmpty()) {
             return null;
         }
-
         List<ToolCall> result = new ArrayList<>();
         for (int i = 0; i < toolCallsNode.size(); i++) {
             JsonNode toolCallNode = toolCallsNode.get(i);
             JsonNode functionNode = toolCallNode.path("function");
             String id = toolCallNode.path("id").asText(null);
             String name = functionNode.path("name").asText(null);
-
             if (id == null || id.isBlank()) {
                 throw new IOException("Tool call does not contain an id");
             }
             if (name == null || name.isBlank()) {
                 throw new IOException("Tool call does not contain a function name");
             }
-
             Map<String, Object> arguments = parseArguments(functionNode.get("arguments"));
             Integer index = toolCallNode.has("index") ? toolCallNode.get("index").asInt() : i;
             result.add(new ToolCall(id, new FunctionCall(index, name, arguments)));
@@ -253,7 +235,6 @@ public class PolyStrataClient implements ChatClient {
         if (argumentsNode == null || argumentsNode.isNull()) {
             return Map.of();
         }
-
         JsonNode parsedArguments;
         if (argumentsNode.isTextual()) {
             String argumentsJson = argumentsNode.asText();
@@ -264,12 +245,10 @@ public class PolyStrataClient implements ChatClient {
         } else {
             parsedArguments = argumentsNode;
         }
-
         if (parsedArguments == null || !parsedArguments.isObject()) {
             throw new IOException("Tool call arguments must be a JSON object");
         }
-
-        return objectMapper.convertValue(parsedArguments, new TypeReference<Map<String, Object>>() {});
+        return objectMapper.convertValue(parsedArguments, new TypeReference<Map<String, Object>>() { });
     }
 
     private static URI validateEndpoint(URI endpoint) {
@@ -279,7 +258,8 @@ public class PolyStrataClient implements ChatClient {
                 || endpoint.getUserInfo() != null
                 || !("http".equalsIgnoreCase(endpoint.getScheme())
                 || "https".equalsIgnoreCase(endpoint.getScheme()))) {
-            throw new IllegalArgumentException("Endpoint must be an absolute HTTP or HTTPS URI without embedded credentials");
+            throw new IllegalArgumentException(
+                    "Endpoint must be an absolute HTTP or HTTPS URI without embedded credentials");
         }
         return endpoint;
     }

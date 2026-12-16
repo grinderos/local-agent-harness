@@ -1,7 +1,7 @@
 # Local Agent Harness — журнал реализации
 
 **Дата первичной фиксации:** 2026-12-13
-**Последнее обновление:** 2026-12-15
+**Последнее обновление:** 2026-12-16
 **Рабочая ветка:** `feature/context-control`
 **План разработки:** [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)
 **Назначение:** фиксировать фактическое состояние проекта, результаты проверок и незакрытые ограничения.
@@ -16,9 +16,9 @@
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
 | Рабочая ветка | `feature/context-control` |
-| HEAD ветки на момент подготовки Stage 5.3 | `c66d47bd7fb7fa909f965c82d708b3abef823803` |
-| Предыдущий коммит | `df8f85d7a3fdd96fe151d926db268377d7f2b14c` |
-| Версия проекта | `1.6.0` — не изменять в Stage 5 |
+| HEAD для Stage 5.4 | `c225b696750528114d656508fe5d04462b83991a` |
+| Родительский коммит | `c66d47bd7fb7fa909f965c82d708b3abef823803` |
+| Версия проекта | `1.6.3` — не изменять в рамках Stage 5 |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
@@ -33,8 +33,9 @@ GitHub использовался только для чтения. Измене
 | Stage 4 | `245 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 | Stage 5.1 | `257 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 | Stage 5.2 | `270 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
+| Stage 5.3 | `286 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 
-Эти результаты сообщены пользователем после запусков на Java 25.
+Результаты сообщены пользователем после запусков на Java 25.
 
 ---
 
@@ -55,40 +56,50 @@ GitHub использовался только для чтения. Измене
 | Stage 4 | Workspace research, Planner findings, TaskManager state machine, Agent completion и ручной AGENT workflow | DONE — 245 тестов |
 | Stage 5.1 | Общий `ContextManager`, serialized request budgets, tool-output/diagnostic truncation | DONE — 257 тестов |
 | Stage 5.2 | Безопасное сжатие завершённых Agent tool cycles и отдельная компактная история для CHAT | DONE — 270 тестов |
+| Stage 5.3 | Общий task budget, tool-call limits, повторные вызовы, пауза бюджета на approvals | DONE — 286 тестов |
 
 ### Stage 5.2 — подтверждённая реализация
 
 - AGENT сохраняет исходную задачу и утверждённый план, сжимает только завершённые последовательности assistant tool call / tool results и не разрывает незавершённые цепочки.
 - CHAT передаёт модели компактную историю, не изменяя полную историю `ChatSession`.
 - Историческая суммаризация выполняется без доступных tools; вероятные секреты маскируются перед отправкой суммаризатору.
-- Локальные исправления тестов Stage 5.2 устранены; пользователь сообщил `270 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
+- Пользователь сообщил `270 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
+
+### Stage 5.3 — подтверждённая реализация
+
+- Один `TaskBudget` используется для Workspace Research, Planner и Agent execution.
+- Ограничены активное время задачи и общее количество tool calls; повторные идентичные вызовы ограничены по fingerprint имени инструмента и канонизированных аргументов.
+- Повторные вызовы и превышение общего бюджета проверяются до dispatch; группа tool calls резервируется целиком.
+- Время ожидания plan/delete/Maven approvals не расходует активный deadline.
+- Исправлены независимость лимита одинаковых вызовов от общего лимита и тип ошибки malformed tool call.
+- Пользователь подтвердил `286 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25.
 
 ---
 
-## 3. Stage 5.3 — Task budgets and loop protection
+## 3. Stage 5.4 — Cancellation
 
-**Статус: IN PROGRESS.** Подготовлена реализация; пользовательская Maven-проверка ещё не выполнена.
+**Статус: IN PROGRESS.** Подготовлена реализация; пользовательская Maven-проверка и ручной сценарий ещё не выполнены.
 
-Планируемые ограничения:
+### Планируемая реализация
 
-- Общий deadline для одной PLAN/AGENT задачи.
-- Единый лимит tool calls на всё выполнение: workspace research, planning и execution используют один объект бюджета.
-- Время ожидания любого запроса `ApprovalHandler` (утверждение плана, удаление файла, запуск Maven) не расходует deadline.
-- Повторный идентичный tool call определяется по имени инструмента и канонизированным аргументам. Аргументы не сохраняются в диагностике: для сравнения используется SHA-256 fingerprint.
-- Целая группа tool calls резервируется до dispatch. Если оставшегося бюджета недостаточно, ни один вызов из группы не выполняется.
-- Deadline проверяется до/после синхронных обращений к модели и перед dispatch инструмента.
+- `CancellationToken` обеспечивает потокобезопасный запрос отмены, проверку состояния и регистрацию callback-ов для разблокировки ресурсов.
+- `TaskManager.cancelTask(sessionId)` запрашивает отмену активной PLAN/AGENT задачи. `ApplicationMessageService.cancelTask(sessionId)` предоставляет этот use case frontend-слою.
+- Токен принадлежит одной задаче и передаётся через общий `TaskBudget` в Workspace Research, Planner и Agent.
+- Отмена синхронного HTTP-запроса реализована через `HttpClient.sendAsync()` и cancellation callback, вызывающий `CompletableFuture.cancel(true)`, для Ollama и PolyStrata.
+- Отмена Maven/Git процесса завершает процесс и обнаруженные дочерние процессы через `ProcessHandle`; `CommandExecutor` получил совместимый overload с token.
+- `ToolRegistry` и `AgentTool` передают token конкретному инструменту. Для Maven и Git он доходит до process executor; для `delete_file` проверяется повторно после approval и до удаления.
+- Отменённая задача переходит в `TaskState.CANCELLED`; `SessionMessageResult.Status.CANCELLED` позволяет frontend отобразить результат без сообщения об ошибке.
+- `ApprovalHandler` получил cancellation-aware default overload: будущий JavaFX adapter может закрывать активный диалог подтверждения при отмене.
 
-Настройки:
+### Ограничения текущего этапа
 
-| Environment variable | Default | Назначение |
-|---|---:|---|
-| `HARNESS_MAX_TASK_DURATION_SECONDS` | `1800` | Максимальное активное время задачи |
-| `HARNESS_MAX_TASK_TOOL_CALLS` | `100` | Максимум tool calls за задачу |
-| `HARNESS_MAX_IDENTICAL_TOOL_CALLS` | `2` | Допустимое число одинаковых вызовов |
+- Текущий Console REPL синхронно ждёт завершения команды. Вызвать `ApplicationMessageService.cancelTask(sessionId)` можно из другого потока или будущего Desktop UI; интерактивная команда `/cancel` не добавляется, поскольку REPL не читает ввод во время синхронного выполнения задачи.
+- Legacy ConsoleApprovalHandler блокирует поток на `Scanner`. При отмене во время такого prompt токен сразу получает сигнал, но сам prompt завершится только после ответа/закрытия ввода. Cancellation-aware overload позволяет будущему UI реализовать немедленное закрытие диалога.
+- Для пользовательских `ChatClient` и `CommandExecutor`, которые не переопределяют cancellation-aware overload, действует совместимый fallback: отмена проверяется до и после синхронной операции. Реальные Ollama/PolyStrata и `ProcessCommandExecutor` поддерживают отмену выполняющейся операции.
+- Отмена файловой операции, которая уже завершилась до поступления сигнала, не откатывает изменения. Перед разрушительными операциями token проверяется непосредственно перед их выполнением.
+- CHAT остаётся отдельным conversational workflow и не управляется task cancellation API этого этапа.
 
-**Ограничение Stage 5.3:** deadline кооперативный. Уже выполняющийся HTTP-запрос или внешний процесс этим этапом принудительно не прерывается. Сквозная отмена запроса и дерева процессов относится к Stage 5.4.
-
-Ожидаемое количество тестов после Stage 5.3: **286** (270 текущих + 16 новых). Это ожидаемое значение, не результат выполненного Maven запуска.
+Добавлено **14 тестов** (ожидаемый полный suite: `300 tests, 0 failures, 0 errors, 1 skipped`). Это ожидаемое количество, а не результат выполненного Maven запуска.
 
 ---
 
@@ -96,7 +107,7 @@ GitHub использовался только для чтения. Измене
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| Cancellation: Application Layer → Agent → HTTP → process tree | NOT STARTED | 5.4 |
+| Cancellation: Application Layer → Agent → HTTP → process tree | IN PROGRESS — текущий patch, ждёт проверки | 5.4 |
 | Структурированный итоговый отчёт и диагностика partial failure | NOT STARTED | 5.5 |
 | Integration tests полного workflow, включая failure/cancellation | NOT STARTED | 5.6 |
 | Gate готовности к самостоятельной разработке Harness | NOT PASSED | 6 |
@@ -117,9 +128,9 @@ GitHub использовался только для чтения. Измене
 - [x] PLAN исследует workspace read-only; базовый ручной сценарий выполнен.
 - [x] AGENT ждёт подтверждения плана; ручные сценарии отказа и одобрения выполнены.
 - [x] Ограничения размера контекста и tool outputs действуют для CHAT, Planner, Research и Agent.
+- [x] Действуют общий лимит tool calls и защита от повторных одинаковых вызовов — пользователь сообщил 286 passing tests.
+- [ ] Проверены отмена HTTP-запроса, завершение process tree и ручной сценарий cancellation на Java 25/Windows.
 - [ ] Git diff/status и Maven compile/test доступны модели; полный вывод возвращается в цикл и виден пользователю.
-- [ ] Действуют и проверены лимиты итераций, времени, количества операций, tool output и общего контекста.
-- [ ] Долгие операции можно отменить.
 - [ ] Пользователь может просмотреть diff и итоговый отчёт перед принятием изменений.
 - [ ] Есть unit/integration tests на policy enforcement, path safety, dispatch, Agent loop, budgets, cancellation и approval flow.
 - [ ] Проверен законченный end-to-end сценарий на отдельной тестовой задаче с проверенным stdout Maven.
@@ -147,13 +158,21 @@ GitHub использовался только для чтения. Измене
 - Пользователь сообщил `270 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
 - Изменения Stage 5.2 находятся в коммите `c66d47bd7fb7fa909f965c82d708b3abef823803`.
 
-### 2026-12-15 — Stage 5.3: Task budgets and loop protection
+### 2026-12-16 — Stage 5.3: Task budgets and loop protection
 
-- Подготовлены `TaskBudget`, `TaskBudgetSettings` и `TaskBudgetExceededException`.
-- Бюджет создаётся на уровне TaskManager и передаётся через research, planning и execution.
-- Добавлены общий лимит времени, лимит tool calls и защита от многократного выполнения идентичного вызова.
-- Все ожидания пользовательского подтверждения декорируются `TaskBudgetApprovalHandler`; task clock гарантированно возобновляется и после ошибки approval UI.
-- Полный набор Maven тестов и ручная проверка ожидают выполнения пользователем.
+- Добавлены общий task deadline, общий tool-call budget и защита от идентичных вызовов.
+- Все фазы PLAN/AGENT используют общий `TaskBudget`; approval time не учитывается в active deadline.
+- Пользователь сообщил `286 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25.
+- Изменения Stage 5.3 находятся в коммите `c225b696750528114d656508fe5d04462b83991a`.
+
+### 2026-12-16 — Stage 5.4: Cancellation (подготовка)
+
+- Добавлены cancellation token и `TaskCancelledException`.
+- Application Layer может запросить отмену активной PLAN/AGENT задачи по session id; отмена фиксируется как `CANCELLED`, а не `FAILED`.
+- Токен передаётся через TaskBudget в Planner, Agent, историю-компактор и инструменты.
+- Ollama/PolyStrata используют отменяемые HTTP futures; ProcessCommandExecutor завершает дерево дочерних процессов.
+- Delete tool повторно проверяет отмену после пользовательского approval и до удаления файла.
+- Добавлены тесты token, Agent, task manager, HTTP cancellation, process tree и delete approval race. Требуется полный `mvn clean test` на Java 25 и ручная Windows проверка.
 
 ---
 

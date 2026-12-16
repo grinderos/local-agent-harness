@@ -20,7 +20,6 @@ import java.util.Objects;
 public class TaskPlanner {
 
     private static final String PLAN_TOOL_NAME = "submit_plan";
-
     private static final String SYSTEM_PROMPT = """
             You are a task planning component of a Java AI Coding Agent.
             Analyze the user's task and create an ordered implementation plan.
@@ -40,42 +39,35 @@ public class TaskPlanner {
             Do not return the plan as plain text.
             """;
 
-    private static final ToolDefinition PLAN_TOOL =
-            new ToolDefinition(
-                    "function",
-                    new FunctionDefinition(
-                            PLAN_TOOL_NAME,
-                            "Submit an ordered implementation plan for the user's task.",
-                            Map.of(
-                                    "type", "object",
-                                    "properties", Map.of(
-                                            "steps", Map.of(
-                                                    "type", "array",
-                                                    "minItems", 1,
-                                                    "maxItems", AgentPlan.MAX_STEPS,
-                                                    "items", Map.of(
-                                                            "type", "object",
-                                                            "properties", Map.of(
-                                                                    "id", Map.of(
-                                                                            "type", "integer",
-                                                                            "minimum", 1
-                                                                    ),
-                                                                    "description", Map.of(
-                                                                            "type", "string",
-                                                                            "minLength", 1,
-                                                                            "maxLength", 500
-                                                                    )
-                                                            ),
-                                                            "required", List.of("id", "description"),
-                                                            "additionalProperties", false
-                                                    )
+    private static final ToolDefinition PLAN_TOOL = new ToolDefinition(
+            "function",
+            new FunctionDefinition(
+                    PLAN_TOOL_NAME,
+                    "Submit an ordered implementation plan for the user's task.",
+                    Map.of(
+                            "type", "object",
+                            "properties", Map.of(
+                                    "steps", Map.of(
+                                            "type", "array",
+                                            "minItems", 1,
+                                            "maxItems", AgentPlan.MAX_STEPS,
+                                            "items", Map.of(
+                                                    "type", "object",
+                                                    "properties", Map.of(
+                                                            "id", Map.of("type", "integer", "minimum", 1),
+                                                            "description", Map.of("type", "string", "minLength", 1,
+                                                                    "maxLength", 500)
+                                                    ),
+                                                    "required", List.of("id", "description"),
+                                                    "additionalProperties", false
                                             )
-                                    ),
-                                    "required", List.of("steps"),
-                                    "additionalProperties", false
-                            )
+                                    )
+                            ),
+                            "required", List.of("steps"),
+                            "additionalProperties", false
                     )
-            );
+            )
+    );
 
     private final ChatClient client;
     private final String model;
@@ -83,31 +75,24 @@ public class TaskPlanner {
     private final TaskBudget taskBudget;
 
     public TaskPlanner(ChatClient client, String model) {
-        this(client, model, ContextManager.defaults(), TaskBudget.unlimited());
+        this(client, model, ContextManager.defaults());
     }
 
     public TaskPlanner(ChatClient client, String model, ContextManager contextManager) {
         this(client, model, contextManager, TaskBudget.unlimited());
     }
 
-    public TaskPlanner(
-            ChatClient client,
-            String model,
-            ContextManager contextManager,
-            TaskBudget taskBudget
-    ) {
+    public TaskPlanner(ChatClient client, String model, ContextManager contextManager, TaskBudget taskBudget) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
         this.taskBudget = Objects.requireNonNull(taskBudget, "Task budget must not be null");
     }
 
-    /** Creates a plan without workspace context. Kept for focused planner tests and compatibility. */
     public AgentPlan createPlan(String userMessage) throws IOException {
         return createPlan(userMessage, null);
     }
 
-    /** Creates a plan using findings from the read-only workspace research phase. */
     public AgentPlan createPlan(String userMessage, String researchSummary) throws IOException {
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
@@ -116,47 +101,39 @@ public class TaskPlanner {
             throw new IllegalArgumentException("Research summary must not be blank when supplied");
         }
 
-        String planningInput = researchSummary == null
-                ? userMessage
-                : """
-                        User task:
-                        %s
+        String planningInput = researchSummary == null ? userMessage : """
+                User task:
+                %s
 
-                        Workspace research findings (observed by read-only tools):
-                        %s
+                Workspace research findings (observed by read-only tools):
+                %s
 
-                        Create the implementation plan from these findings. Do not repeat research unless a plan step requires it.
-                        """.formatted(userMessage, researchSummary);
-
+                Create the implementation plan from these findings. Do not repeat research unless a plan step requires it.
+                """.formatted(userMessage, researchSummary);
         List<ChatMessage> messages = List.of(
                 new ChatMessage("system", SYSTEM_PROMPT, null, null, null, null),
-                ChatMessage.user(planningInput)
-        );
+                ChatMessage.user(planningInput));
         ChatRequest request = new ChatRequest(model, messages, false, List.of(PLAN_TOOL));
         taskBudget.checkTimeLimit("planning request");
         contextManager.validateRequest(request, "Planner");
-        ChatResponse response = client.chat(request);
+        ChatResponse response = client.chat(request, taskBudget.cancellationToken());
         taskBudget.checkTimeLimit("planning response");
 
         if (response == null || response.message() == null) {
             throw new IOException("Planner returned an empty response");
         }
-
         List<ToolCall> toolCalls = response.message().toolCalls();
         if (toolCalls == null || toolCalls.size() != 1) {
             throw new IOException("Planner must return exactly one submit_plan tool call");
         }
-
         ToolCall toolCall = toolCalls.getFirst();
         if (toolCall == null || toolCall.function() == null) {
             throw new IOException("Planner returned an invalid tool call");
         }
-
         FunctionCall function = toolCall.function();
         if (!PLAN_TOOL_NAME.equals(function.name())) {
             throw new IOException("Planner returned unexpected tool: " + function.name());
         }
-
         return parsePlan(function.arguments());
     }
 
@@ -168,7 +145,6 @@ public class TaskPlanner {
         if (steps.isEmpty() || steps.size() > AgentPlan.MAX_STEPS) {
             throw new IOException("Planner must return between 1 and " + AgentPlan.MAX_STEPS + " steps");
         }
-
         List<AgentPlan.Step> parsedSteps = new ArrayList<>();
         for (Object rawStep : steps) {
             if (!(rawStep instanceof Map<?, ?> step)) {
@@ -181,7 +157,6 @@ public class TaskPlanner {
             }
             parsedSteps.add(new AgentPlan.Step(id, description));
         }
-
         try {
             return new AgentPlan(parsedSteps);
         } catch (IllegalArgumentException exception) {
@@ -194,10 +169,8 @@ public class TaskPlanner {
             throw new IOException("Plan step id must be an integer");
         }
         double numericValue = number.doubleValue();
-        if (!Double.isFinite(numericValue)
-                || numericValue != Math.floor(numericValue)
-                || numericValue < 1
-                || numericValue > Integer.MAX_VALUE) {
+        if (!Double.isFinite(numericValue) || numericValue != Math.floor(numericValue)
+                || numericValue < 1 || numericValue > Integer.MAX_VALUE) {
             throw new IOException("Invalid plan step id: " + value);
         }
         return number.intValue();

@@ -1,12 +1,11 @@
 package harness.application.approval;
 
 import harness.agent.budget.TaskBudget;
+import harness.cancellation.CancellationToken;
 
 import java.util.Objects;
 
-/**
- * Decorates the host approval port so human decision time is excluded from a task's active-time budget.
- */
+/** Excludes human decision time from the task deadline and forwards cancellation to the host UI. */
 public final class TaskBudgetApprovalHandler implements ApprovalHandler {
 
     private final ApprovalHandler delegate;
@@ -19,9 +18,18 @@ public final class TaskBudgetApprovalHandler implements ApprovalHandler {
 
     @Override
     public boolean requestApproval(ApprovalRequest request) {
+        return requestApproval(request, taskBudget.cancellationToken());
+    }
+
+    @Override
+    public boolean requestApproval(ApprovalRequest request, CancellationToken cancellationToken) {
+        Objects.requireNonNull(cancellationToken, "Cancellation token must not be null");
+        cancellationToken.throwIfCancellationRequested();
         taskBudget.pause();
         try {
-            return delegate.requestApproval(request);
+            boolean approved = delegate.requestApproval(request, cancellationToken);
+            cancellationToken.throwIfCancellationRequested();
+            return approved;
         } finally {
             taskBudget.resume();
         }

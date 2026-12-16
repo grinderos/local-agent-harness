@@ -2,6 +2,7 @@ package harness.tools.files.write;
 
 import harness.application.approval.ApprovalHandler;
 import harness.application.approval.ApprovalRequest;
+import harness.cancellation.CancellationToken;
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
 import harness.tools.AgentTool;
@@ -20,53 +21,34 @@ import java.util.Objects;
 /** Deletes one regular file inside the workspace after host approval. */
 public class DeleteFileTool implements AgentTool {
 
-    private static final ToolDefinition DEFINITION =
-            new ToolDefinition(
-                    "function",
-                    new FunctionDefinition(
-                            "delete_file",
-                            "Delete one regular file inside the workspace. " +
-                            "Directories and symbolic links cannot be deleted. " +
-                            "Deletion always requires approval from the host application.",
-                            Map.of(
-                                    "type", "object",
-                                    "properties", Map.of(
-                                            "path", Map.of(
-                                                    "type", "string",
-                                                    "description", "Path of the file to delete"
-                                            )
-                                    ),
-                                    "required", List.of("path")
-                            )
-                    )
-            );
+    private static final ToolDefinition DEFINITION = new ToolDefinition(
+            "function",
+            new FunctionDefinition(
+                    "delete_file",
+                    "Delete one regular file inside the workspace. Directories and symbolic links cannot be deleted. "
+                            + "Deletion always requires approval from the host application.",
+                    Map.of("type", "object", "properties", Map.of(
+                            "path", Map.of("type", "string", "description", "Path of the file to delete")
+                    ), "required", List.of("path"))
+            )
+    );
 
     private final WorkspacePathResolver pathResolver;
     private final ApprovalHandler approvalHandler;
 
-    /**
-     * Legacy constructor retained so existing deletion tests/callers remain source-compatible.
-     * New application wiring should use {@link #withApprovalHandler(WorkspacePathResolver, ApprovalHandler)}.
-     */
+    /** Legacy constructor retained so existing deletion tests/callers remain source-compatible. */
     @Deprecated(forRemoval = false)
     public DeleteFileTool(WorkspacePathResolver pathResolver, DeletionApproval deletionApproval) {
         this(pathResolver, adaptLegacyApproval(deletionApproval), true);
     }
 
-    private DeleteFileTool(
-            WorkspacePathResolver pathResolver,
-            ApprovalHandler approvalHandler,
-            boolean ignored
-    ) {
+    private DeleteFileTool(WorkspacePathResolver pathResolver, ApprovalHandler approvalHandler, boolean ignored) {
         this.pathResolver = Objects.requireNonNull(pathResolver, "Path resolver must not be null");
         this.approvalHandler = Objects.requireNonNull(approvalHandler, "Approval handler must not be null");
     }
 
-    /** Creates the tool with the shared application-level approval port. */
     public static DeleteFileTool withApprovalHandler(
-            WorkspacePathResolver pathResolver,
-            ApprovalHandler approvalHandler
-    ) {
+            WorkspacePathResolver pathResolver, ApprovalHandler approvalHandler) {
         return new DeleteFileTool(pathResolver, approvalHandler, true);
     }
 
@@ -75,7 +57,6 @@ public class DeleteFileTool implements AgentTool {
         return request -> deletionApproval.confirm(request.details().get("path"));
     }
 
-    /** @deprecated Use the application-level {@link ApprovalHandler}. */
     @Deprecated(forRemoval = false)
     @FunctionalInterface
     public interface DeletionApproval {
@@ -89,22 +70,29 @@ public class DeleteFileTool implements AgentTool {
 
     @Override
     public String execute(Map<String, Object> arguments) {
+        return execute(arguments, CancellationToken.none());
+    }
+
+    @Override
+    public String execute(Map<String, Object> arguments, CancellationToken cancellationToken) {
+        Objects.requireNonNull(cancellationToken, "Cancellation token must not be null");
+        cancellationToken.throwIfCancellationRequested();
         String requestedPath = getRequiredString(arguments, "path");
-
-        // Reject links before resolveExisting(), which follows symbolic links.
         rejectSymbolicLinks(requestedPath);
-
         Path file = pathResolver.resolveExisting(requestedPath);
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Path is not a regular file: " + requestedPath);
         }
-
         String relativePath = getRelativePath(file);
-        if (!approvalHandler.requestApproval(ApprovalRequest.deleteFile(relativePath))) {
+        boolean approved = approvalHandler.requestApproval(ApprovalRequest.deleteFile(relativePath));
+        cancellationToken.throwIfCancellationRequested();
+        if (!approved) {
             return "Deletion cancelled by user: " + relativePath;
         }
 
         try {
+            // Cancellation is checked after approval and immediately before the destructive operation.
+            cancellationToken.throwIfCancellationRequested();
             Files.delete(file);
             return "File deleted successfully: " + relativePath;
         } catch (IOException exception) {
@@ -123,16 +111,12 @@ public class DeleteFileTool implements AgentTool {
     private void rejectSymbolicLinks(String requestedPath) {
         try {
             Path requested = Path.of(requestedPath);
-            Path candidate = requested.isAbsolute()
-                    ? requested
-                    : pathResolver.getWorkspaceRoot().resolve(requested);
+            Path candidate = requested.isAbsolute() ? requested : pathResolver.getWorkspaceRoot().resolve(requested);
             Path normalized = candidate.toAbsolutePath().normalize();
             Path workspaceRoot = pathResolver.getWorkspaceRoot();
-
             if (!normalized.startsWith(workspaceRoot)) {
                 throw new SecurityException("Access outside workspace is not allowed: " + requestedPath);
             }
-
             Path current = workspaceRoot;
             for (Path part : workspaceRoot.relativize(normalized)) {
                 current = current.resolve(part);
@@ -146,9 +130,6 @@ public class DeleteFileTool implements AgentTool {
     }
 
     private String getRelativePath(Path file) {
-        return pathResolver.getWorkspaceRoot()
-                .relativize(file)
-                .toString()
-                .replace('\\', '/');
+        return pathResolver.getWorkspaceRoot().relativize(file).toString().replace('\\', '/');
     }
 }

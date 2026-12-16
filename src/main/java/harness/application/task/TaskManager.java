@@ -10,16 +10,18 @@ import harness.application.approval.TaskBudgetApprovalHandler;
 import harness.application.event.ApplicationEventPublisher;
 import harness.application.event.TaskStateChangedEvent;
 import harness.application.session.ChatSession;
+import harness.cancellation.CancellationToken;
+import harness.cancellation.TaskCancelledException;
 import harness.config.RunMode;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
-/** Coordinates research, planning, approval and execution as an explicit task state machine. */
+/** Coordinates research, planning, approval, execution and cancellation of application tasks. */
 public final class TaskManager {
 
     private final PlanTaskService planTaskService;
@@ -28,25 +30,17 @@ public final class TaskManager {
     private final TaskRepository taskRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final TaskBudgetSettings taskBudgetSettings;
-    private final Set<UUID> activeSessions = ConcurrentHashMap.newKeySet();
+    private final ConcurrentMap<UUID, ActiveTask> activeTasks = new ConcurrentHashMap<>();
 
-    public TaskManager(
-            PlanTaskService planTaskService,
-            AgentTaskServiceFactory agentTaskServiceFactory,
-            ApprovalHandler approvalHandler,
-            TaskRepository taskRepository
-    ) {
+    public TaskManager(PlanTaskService planTaskService, AgentTaskServiceFactory agentTaskServiceFactory,
+                       ApprovalHandler approvalHandler, TaskRepository taskRepository) {
         this(planTaskService, agentTaskServiceFactory, approvalHandler, taskRepository,
                 ApplicationEventPublisher.noOp(), TaskBudgetSettings.defaults());
     }
 
-    public TaskManager(
-            PlanTaskService planTaskService,
-            AgentTaskServiceFactory agentTaskServiceFactory,
-            ApprovalHandler approvalHandler,
-            TaskRepository taskRepository,
-            ApplicationEventPublisher eventPublisher
-    ) {
+    public TaskManager(PlanTaskService planTaskService, AgentTaskServiceFactory agentTaskServiceFactory,
+                       ApprovalHandler approvalHandler, TaskRepository taskRepository,
+                       ApplicationEventPublisher eventPublisher) {
         this(planTaskService, agentTaskServiceFactory, approvalHandler, taskRepository,
                 eventPublisher, TaskBudgetSettings.defaults());
     }
@@ -61,29 +55,49 @@ public final class TaskManager {
     ) {
         this.planTaskService = Objects.requireNonNull(planTaskService, "Plan task service must not be null");
         this.agentTaskServiceFactory = Objects.requireNonNull(
-                agentTaskServiceFactory,
-                "Agent task service factory must not be null"
-        );
+                agentTaskServiceFactory, "Agent task service factory must not be null");
         this.approvalHandler = Objects.requireNonNull(approvalHandler, "Approval handler must not be null");
         this.taskRepository = Objects.requireNonNull(taskRepository, "Task repository must not be null");
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "Event publisher must not be null");
         this.taskBudgetSettings = Objects.requireNonNull(taskBudgetSettings, "Task budget settings must not be null");
     }
 
-    /**
-     * Returns the task history associated with a session. This query is exposed at the
-     * application layer so frontends can display task history without accessing the repository.
-     */
     public List<TaskSnapshot> getTasksForSession(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         return taskRepository.findBySessionId(sessionId);
     }
 
+    /** Requests cancellation for the active PLAN/AGENT task attached to a session. */
+    public boolean cancelTask(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        ActiveTask activeTask = activeTasks.get(sessionId);
+        if (activeTask == null) {
+            return false;
+        }
+        synchronized (activeTask) {
+            if (activeTask.finished) {
+                return false;
+            }
+            return activeTask.cancellationToken.cancel("Task cancellation requested by user");
+        }
+    }
+
+    public boolean isTaskRunning(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        ActiveTask activeTask = activeTasks.get(sessionId);
+        if (activeTask == null) {
+            return false;
+        }
+        synchronized (activeTask) {
+            return !activeTask.finished;
+        }
+    }
+
     /** Executes read-only research and planning for a PLAN session. */
     public TaskSnapshot createPlan(ChatSession session, String userTask) throws IOException {
         validateSessionAndTask(session, userTask, RunMode.PLAN);
-        acquireSession(session.id());
-        TaskBudget taskBudget = taskBudgetSettings.newBudget();
+        ActiveTask activeTask = acquireTask(session.id());
+        TaskBudget taskBudget = taskBudgetSettings.newBudget(activeTask.cancellationToken);
         try {
             TaskSnapshot task = startTask(session, userTask);
             try {
@@ -95,23 +109,27 @@ public final class TaskManager {
                 task = transition(task, TaskState.PLANNING, "Creating a plan from workspace findings");
                 AgentPlan plan = planTaskService.createPlan(session, userTask, research, taskBudget);
                 task = save(task.withPlan(plan));
-
                 taskBudget.checkTimeLimit("plan completion");
-                return transition(task, TaskState.COMPLETED, "Read-only plan completed");
+                return finishTask(activeTask, task, TaskState.COMPLETED, "Read-only plan completed");
+            } catch (TaskCancelledException exception) {
+                return markCancelled(activeTask, task, exception);
             } catch (IOException | RuntimeException exception) {
-                markFailed(task, exception);
+                TaskSnapshot terminal = markFailedOrCancelled(activeTask, task, exception);
+                if (terminal.state() == TaskState.CANCELLED) {
+                    return terminal;
+                }
                 throw exception;
             }
         } finally {
-            activeSessions.remove(session.id());
+            activeTasks.remove(session.id(), activeTask);
         }
     }
 
     /** Executes research, planning, explicit approval and the AGENT execution loop. */
     public TaskSnapshot executeAgentTask(ChatSession session, String userTask) throws IOException {
         validateSessionAndTask(session, userTask, RunMode.AGENT);
-        acquireSession(session.id());
-        TaskBudget taskBudget = taskBudgetSettings.newBudget();
+        ActiveTask activeTask = acquireTask(session.id());
+        TaskBudget taskBudget = taskBudgetSettings.newBudget(activeTask.cancellationToken);
         ApprovalHandler taskApprovalHandler = new TaskBudgetApprovalHandler(approvalHandler, taskBudget);
         try {
             TaskSnapshot task = startTask(session, userTask);
@@ -126,35 +144,47 @@ public final class TaskManager {
                 task = save(task.withPlan(plan));
 
                 taskBudget.checkTimeLimit("plan approval");
-                task = transition(task, TaskState.WAITING_APPROVAL, "Waiting for user approval of the implementation plan");
+                task = transition(task, TaskState.WAITING_APPROVAL,
+                        "Waiting for user approval of the implementation plan");
                 boolean approved = taskApprovalHandler.requestApproval(
-                        ApprovalRequest.executePlan(userTask, plan.toPromptText())
-                );
+                        ApprovalRequest.executePlan(userTask, plan.toPromptText()));
                 taskBudget.checkTimeLimit("after plan approval");
                 task = save(task.withPlanApproval(approved));
 
                 if (!approved) {
-                    return transition(task, TaskState.PLAN_REJECTED,
+                    return finishTask(activeTask, task, TaskState.PLAN_REJECTED,
                             "The user rejected the plan; Agent execution was not started");
                 }
 
                 task = transition(task, TaskState.RUNNING, "Plan approved; Agent execution started");
                 AgentRunResult execution = agentTaskServiceFactory.executeApprovedTask(
-                        session, userTask, research, plan, taskBudget, taskApprovalHandler
-                );
+                        session, userTask, research, plan, taskBudget, taskApprovalHandler);
                 taskBudget.checkTimeLimit("task completion");
                 if (!execution.completed()) {
                     throw new IOException("Agent execution did not complete within the configured iteration limit");
                 }
                 task = save(task.withResponse(execution.response()));
-                return transition(task, TaskState.COMPLETED, "Agent task completed");
+                return finishTask(activeTask, task, TaskState.COMPLETED, "Agent task completed");
+            } catch (TaskCancelledException exception) {
+                return markCancelled(activeTask, task, exception);
             } catch (IOException | RuntimeException exception) {
-                markFailed(task, exception);
+                TaskSnapshot terminal = markFailedOrCancelled(activeTask, task, exception);
+                if (terminal.state() == TaskState.CANCELLED) {
+                    return terminal;
+                }
                 throw exception;
             }
         } finally {
-            activeSessions.remove(session.id());
+            activeTasks.remove(session.id(), activeTask);
         }
+    }
+
+    private ActiveTask acquireTask(UUID sessionId) {
+        ActiveTask activeTask = new ActiveTask(new CancellationToken());
+        if (activeTasks.putIfAbsent(sessionId, activeTask) != null) {
+            throw new IllegalStateException("A task is already running for this session");
+        }
+        return activeTask;
     }
 
     private void validateSessionAndTask(ChatSession session, String userTask, RunMode requiredMode) {
@@ -167,19 +197,41 @@ public final class TaskManager {
         }
     }
 
-    private void acquireSession(UUID sessionId) {
-        if (!activeSessions.add(sessionId)) {
-            throw new IllegalStateException("A task is already running for this session");
-        }
-    }
-
     private TaskSnapshot startTask(ChatSession session, String userTask) {
         TaskSnapshot task = TaskSnapshot.create(session.id(), session.mode(), userTask);
         save(task);
-        publish(TaskStateChangedEvent.now(
-                session.id(), task.id(), null, TaskState.NEW, "Task created"
-        ));
+        publish(TaskStateChangedEvent.now(session.id(), task.id(), null, TaskState.NEW, "Task created"));
         return task;
+    }
+
+    private TaskSnapshot finishTask(ActiveTask activeTask, TaskSnapshot task, TaskState terminalState, String message) {
+        synchronized (activeTask) {
+            if (activeTask.cancellationToken.isCancellationRequested() && terminalState != TaskState.CANCELLED) {
+                return markCancelledLocked(activeTask, task,
+                        new TaskCancelledException(activeTask.cancellationToken.cancellationReason()));
+            }
+            TaskSnapshot terminal = transition(task, terminalState, message);
+            activeTask.finished = true;
+            return terminal;
+        }
+    }
+
+    private TaskSnapshot markCancelled(ActiveTask activeTask, TaskSnapshot task, TaskCancelledException exception) {
+        synchronized (activeTask) {
+            return markCancelledLocked(activeTask, task, exception);
+        }
+    }
+
+    private TaskSnapshot markCancelledLocked(
+            ActiveTask activeTask, TaskSnapshot task, TaskCancelledException exception) {
+        if (task.state().isTerminal()) {
+            activeTask.finished = true;
+            return task;
+        }
+        TaskSnapshot cancelled = transition(task, TaskState.CANCELLED,
+                "Task cancelled: " + safeMessage(exception));
+        activeTask.finished = true;
+        return cancelled;
     }
 
     private TaskSnapshot transition(TaskSnapshot task, TaskState nextState, String message) {
@@ -187,9 +239,7 @@ public final class TaskManager {
             throw new IllegalStateException("Invalid task state transition: " + task.state() + " -> " + nextState);
         }
         TaskSnapshot updated = save(task.withState(nextState));
-        publish(TaskStateChangedEvent.now(
-                updated.sessionId(), updated.id(), task.state(), nextState, message
-        ));
+        publish(TaskStateChangedEvent.now(updated.sessionId(), updated.id(), task.state(), nextState, message));
         return updated;
     }
 
@@ -197,16 +247,27 @@ public final class TaskManager {
         return taskRepository.save(task);
     }
 
-    private void markFailed(TaskSnapshot task, Exception exception) {
-        if (task.state().isTerminal()) {
-            return;
+    private TaskSnapshot markFailedOrCancelled(ActiveTask activeTask, TaskSnapshot task, Exception exception) {
+        synchronized (activeTask) {
+            if (task.state().isTerminal()) {
+                activeTask.finished = true;
+                return task;
+            }
+            if (activeTask.cancellationToken.isCancellationRequested()) {
+                return markCancelledLocked(activeTask, task,
+                        new TaskCancelledException(activeTask.cancellationToken.cancellationReason()));
+            }
+            String reason = safeMessage(exception);
+            TaskSnapshot withFailure = save(task.withFailure(reason));
+            TaskSnapshot failed = transition(withFailure, TaskState.FAILED, "Task failed: " + reason);
+            activeTask.finished = true;
+            return failed;
         }
+    }
+
+    private String safeMessage(Exception exception) {
         String message = exception.getMessage();
-        String reason = message == null || message.isBlank()
-                ? exception.getClass().getSimpleName()
-                : message;
-        TaskSnapshot withFailure = save(task.withFailure(reason));
-        transition(withFailure, TaskState.FAILED, "Task failed: " + reason);
+        return message == null || message.isBlank() ? exception.getClass().getSimpleName() : message;
     }
 
     private void publish(TaskStateChangedEvent event) {
@@ -214,10 +275,16 @@ public final class TaskManager {
             eventPublisher.publish(event);
         } catch (RuntimeException exception) {
             System.getLogger(TaskManager.class.getName()).log(
-                    System.Logger.Level.WARNING,
-                    "Task state event listener failed",
-                    exception
-            );
+                    System.Logger.Level.WARNING, "Task state event listener failed", exception);
+        }
+    }
+
+    private static final class ActiveTask {
+        private final CancellationToken cancellationToken;
+        private boolean finished;
+
+        private ActiveTask(CancellationToken cancellationToken) {
+            this.cancellationToken = cancellationToken;
         }
     }
 }

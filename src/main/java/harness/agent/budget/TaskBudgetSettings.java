@@ -1,18 +1,12 @@
 package harness.agent.budget;
 
+import harness.cancellation.CancellationToken;
+
 import java.time.Duration;
 import java.util.Objects;
 
-/**
- * Immutable limits used to create one independent budget for each PLAN or AGENT task.
- * The identical-call threshold is independent of the total-call budget; the lower
- * effective limit naturally wins during reservation.
- */
-public record TaskBudgetSettings(
-        Duration maxDuration,
-        int maxToolCalls,
-        int maxIdenticalToolCalls
-) {
+/** Immutable limits used to create one independent budget for each PLAN or AGENT task. */
+public record TaskBudgetSettings(Duration maxDuration, int maxToolCalls, int maxIdenticalToolCalls) {
 
     public TaskBudgetSettings {
         Objects.requireNonNull(maxDuration, "Maximum task duration must not be null");
@@ -28,9 +22,7 @@ public record TaskBudgetSettings(
             throw new IllegalArgumentException("Maximum task tool calls must be greater than zero");
         }
         if (maxIdenticalToolCalls <= 0) {
-            throw new IllegalArgumentException(
-                    "Maximum identical tool calls must be greater than zero"
-            );
+            throw new IllegalArgumentException("Maximum identical tool calls must be greater than zero");
         }
     }
 
@@ -39,6 +31,10 @@ public record TaskBudgetSettings(
     }
 
     public TaskBudget newBudget() {
-        return new TaskBudget(maxDuration, maxToolCalls, maxIdenticalToolCalls);
+        return newBudget(CancellationToken.none());
+    }
+
+    public TaskBudget newBudget(CancellationToken cancellationToken) {
+        return new TaskBudget(maxDuration, maxToolCalls, maxIdenticalToolCalls, cancellationToken);
     }
 }
