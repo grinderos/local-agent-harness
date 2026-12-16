@@ -1,9 +1,12 @@
 package harness;
 
+import harness.agent.budget.TaskBudgetSettings;
+import harness.agent.context.ContextManager;
 import harness.api.ChatClientFactory;
 import harness.api.ChatClientProvider;
 import harness.application.approval.ApprovalHandler;
 import harness.application.chat.ChatService;
+import harness.application.event.ApplicationEventPublisher;
 import harness.application.message.ApplicationMessageService;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
@@ -19,6 +22,7 @@ import harness.persistence.session.InMemorySessionRepository;
 import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
+import java.time.Duration;
 import java.util.Scanner;
 
 /** Application bootstrap. Interactive behavior remains in the Console Frontend. */
@@ -29,6 +33,13 @@ public final class Main {
 
     static void main() {
         AppConfig appConfig = AppConfig.load();
+        ContextManager contextManager = new ContextManager(
+                appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
+        TaskBudgetSettings taskBudgetSettings = new TaskBudgetSettings(
+                Duration.ofSeconds(appConfig.maxTaskDurationSeconds()),
+                appConfig.maxTaskToolCalls(),
+                appConfig.maxIdenticalToolCalls()
+        );
         SessionService sessionService = new SessionService(new InMemorySessionRepository(), appConfig);
         ChatClientProvider chatClientProvider = new ChatClientFactory();
 
@@ -41,26 +52,30 @@ public final class Main {
                 approvalHandler
         );
 
-        ChatService chatService = new ChatService(sessionService, chatClientProvider);
+        ChatService chatService = new ChatService(
+                sessionService, chatClientProvider, ApplicationEventPublisher.noOp(), contextManager);
         WorkspaceResearchService researchService = new WorkspaceResearchService(
                 chatClientProvider,
                 toolRegistryFactory,
                 appConfig.maxAgentIterations(),
-                eventPublisher
+                eventPublisher,
+                contextManager
         );
-        PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService);
+        PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService, contextManager);
         AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
                 chatClientProvider,
                 toolRegistryFactory,
                 appConfig.maxAgentIterations(),
-                eventPublisher
+                eventPublisher,
+                contextManager
         );
         TaskManager taskManager = new TaskManager(
                 planTaskService,
                 agentTaskServiceFactory,
                 approvalHandler,
                 new InMemoryTaskRepository(),
-                eventPublisher
+                eventPublisher,
+                taskBudgetSettings
         );
         ApplicationMessageService messageService = new ApplicationMessageService(
                 sessionService,

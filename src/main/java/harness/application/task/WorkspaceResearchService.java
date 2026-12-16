@@ -2,6 +2,8 @@ package harness.application.task;
 
 import harness.agent.Agent;
 import harness.agent.AgentRunResult;
+import harness.agent.budget.TaskBudget;
+import harness.agent.context.ContextManager;
 import harness.agent.event.AgentExecutionListener;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
@@ -29,6 +31,7 @@ public final class WorkspaceResearchService {
     private final WorkspaceToolRegistryFactory toolRegistryFactory;
     private final int maxIterations;
     private final AgentExecutionListener executionListener;
+    private final ContextManager contextManager;
     private final ConcurrentMap<harness.config.ModelSettings, ChatClient> clients = new ConcurrentHashMap<>();
 
     public WorkspaceResearchService(
@@ -45,6 +48,16 @@ public final class WorkspaceResearchService {
             int maxIterations,
             AgentExecutionListener executionListener
     ) {
+        this(chatClientProvider, toolRegistryFactory, maxIterations, executionListener, ContextManager.defaults());
+    }
+
+    public WorkspaceResearchService(
+            ChatClientProvider chatClientProvider,
+            WorkspaceToolRegistryFactory toolRegistryFactory,
+            int maxIterations,
+            AgentExecutionListener executionListener,
+            ContextManager contextManager
+    ) {
         this.chatClientProvider = Objects.requireNonNull(chatClientProvider, "Chat client provider must not be null");
         this.toolRegistryFactory = Objects.requireNonNull(toolRegistryFactory, "Tool registry factory must not be null");
         if (maxIterations <= 0) {
@@ -52,14 +65,28 @@ public final class WorkspaceResearchService {
         }
         this.maxIterations = maxIterations;
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
+    }
+
+    /**
+     * Compatibility overload for direct research calls. TaskManager-managed workflows
+     * pass one shared budget to the research, planning and execution phases.
+     */
+    public WorkspaceResearchResult research(ChatSession session, String userTask) throws IOException {
+        return research(session, userTask, TaskBudget.unlimited());
     }
 
     /**
      * Researches the selected workspace using only PLAN capabilities. At least one
      * successful workspace read/search tool must run before findings are accepted.
      */
-    public WorkspaceResearchResult research(ChatSession session, String userTask) throws IOException {
+    public WorkspaceResearchResult research(
+            ChatSession session,
+            String userTask,
+            TaskBudget taskBudget
+    ) throws IOException {
         Objects.requireNonNull(session, "Session must not be null");
+        Objects.requireNonNull(taskBudget, "Task budget must not be null");
         if (session.mode() != RunMode.PLAN && session.mode() != RunMode.AGENT) {
             throw new IllegalArgumentException("Workspace research requires a PLAN or AGENT session");
         }
@@ -67,6 +94,7 @@ public final class WorkspaceResearchService {
             throw new IllegalArgumentException("User task must not be empty");
         }
 
+        taskBudget.checkTimeLimit("workspace research startup");
         ChatClient client = clients.computeIfAbsent(
                 session.modelSettings(),
                 settings -> Objects.requireNonNull(
@@ -82,10 +110,13 @@ public final class WorkspaceResearchService {
                 maxIterations,
                 ToolPolicy.forMode(RunMode.PLAN),
                 session.id(),
-                executionListener
+                executionListener,
+                contextManager,
+                taskBudget
         );
 
         AgentRunResult run = researcher.runWithResult(buildResearchPrompt(session, userTask));
+        taskBudget.checkTimeLimit("workspace research completion");
         if (!run.completed()) {
             throw new IOException("Workspace research did not complete within the configured iteration limit");
         }

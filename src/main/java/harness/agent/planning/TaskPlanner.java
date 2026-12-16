@@ -1,5 +1,7 @@
 package harness.agent.planning;
 
+import harness.agent.budget.TaskBudget;
+import harness.agent.context.ContextManager;
 import harness.api.ChatClient;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
@@ -77,10 +79,27 @@ public class TaskPlanner {
 
     private final ChatClient client;
     private final String model;
+    private final ContextManager contextManager;
+    private final TaskBudget taskBudget;
 
     public TaskPlanner(ChatClient client, String model) {
+        this(client, model, ContextManager.defaults(), TaskBudget.unlimited());
+    }
+
+    public TaskPlanner(ChatClient client, String model, ContextManager contextManager) {
+        this(client, model, contextManager, TaskBudget.unlimited());
+    }
+
+    public TaskPlanner(
+            ChatClient client,
+            String model,
+            ContextManager contextManager,
+            TaskBudget taskBudget
+    ) {
         this.client = Objects.requireNonNull(client, "Chat client must not be null");
         this.model = Objects.requireNonNull(model, "Model must not be null");
+        this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
+        this.taskBudget = Objects.requireNonNull(taskBudget, "Task budget must not be null");
     }
 
     /** Creates a plan without workspace context. Kept for focused planner tests and compatibility. */
@@ -114,7 +133,10 @@ public class TaskPlanner {
                 ChatMessage.user(planningInput)
         );
         ChatRequest request = new ChatRequest(model, messages, false, List.of(PLAN_TOOL));
+        taskBudget.checkTimeLimit("planning request");
+        contextManager.validateRequest(request, "Planner");
         ChatResponse response = client.chat(request);
+        taskBudget.checkTimeLimit("planning response");
 
         if (response == null || response.message() == null) {
             throw new IOException("Planner returned an empty response");

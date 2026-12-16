@@ -20,7 +20,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
-/** Builds a tool registry bound to one session workspace and the shared approval port. */
+/** Builds a tool registry bound to one session workspace and an application-level approval port. */
 public final class WorkspaceToolRegistryFactory {
 
     private final CommandExecutor commandExecutor;
@@ -31,8 +31,15 @@ public final class WorkspaceToolRegistryFactory {
         this.approvalHandler = Objects.requireNonNull(approvalHandler, "Approval handler must not be null");
     }
 
+    /** Creates a registry using the factory's default approval handler. */
     public ToolRegistry create(Path workspace) {
+        return create(workspace, approvalHandler);
+    }
+
+    /** Creates a registry using a task-scoped approval handler, for example one that pauses task-time accounting. */
+    public ToolRegistry create(Path workspace, ApprovalHandler taskApprovalHandler) {
         Objects.requireNonNull(workspace, "Workspace must not be null");
+        Objects.requireNonNull(taskApprovalHandler, "Approval handler must not be null");
         Path normalizedWorkspace = workspace.toAbsolutePath().normalize();
         if (!Files.isDirectory(normalizedWorkspace)) {
             throw new IllegalArgumentException("Workspace must be an existing directory: " + normalizedWorkspace);
@@ -47,8 +54,8 @@ public final class WorkspaceToolRegistryFactory {
                 new CreateFileTool(pathResolver),
                 new WriteFileTool(pathResolver),
                 new ApplyPatchTool(pathResolver),
-                DeleteFileTool.withApprovalHandler(pathResolver, approvalHandler),
-                new MavenTool(pathResolver, commandExecutor, approvalHandler),
+                DeleteFileTool.withApprovalHandler(pathResolver, taskApprovalHandler),
+                new MavenTool(pathResolver, commandExecutor, taskApprovalHandler),
                 new GitStatusTool(pathResolver, commandExecutor),
                 new GitDiffTool(pathResolver, commandExecutor)
         ));

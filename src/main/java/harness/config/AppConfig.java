@@ -10,8 +10,38 @@ import java.util.Objects;
 public record AppConfig(
         ModelSettings defaultModelSettings,
         Path defaultWorkspace,
-        int maxAgentIterations
+        int maxAgentIterations,
+        int maxRequestContextChars,
+        int maxToolResultChars,
+        int maxTaskDurationSeconds,
+        int maxTaskToolCalls,
+        int maxIdenticalToolCalls
 ) {
+
+    public static final int DEFAULT_MAX_REQUEST_CONTEXT_CHARS = 100_000;
+    public static final int DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
+    public static final int DEFAULT_MAX_TASK_DURATION_SECONDS = 1_800;
+    public static final int DEFAULT_MAX_TASK_TOOL_CALLS = 100;
+    public static final int DEFAULT_MAX_IDENTICAL_TOOL_CALLS = 2;
+
+    /** Retained for callers that construct configuration directly in tests or integrations. */
+    public AppConfig(ModelSettings defaultModelSettings, Path defaultWorkspace, int maxAgentIterations) {
+        this(defaultModelSettings, defaultWorkspace, maxAgentIterations,
+                DEFAULT_MAX_REQUEST_CONTEXT_CHARS, DEFAULT_MAX_TOOL_RESULT_CHARS);
+    }
+
+    /** Retained for callers that already supply the Stage 5.1 context limits. */
+    public AppConfig(
+            ModelSettings defaultModelSettings,
+            Path defaultWorkspace,
+            int maxAgentIterations,
+            int maxRequestContextChars,
+            int maxToolResultChars
+    ) {
+        this(defaultModelSettings, defaultWorkspace, maxAgentIterations,
+                maxRequestContextChars, maxToolResultChars,
+                DEFAULT_MAX_TASK_DURATION_SECONDS, DEFAULT_MAX_TASK_TOOL_CALLS, DEFAULT_MAX_IDENTICAL_TOOL_CALLS);
+    }
 
     public AppConfig {
         Objects.requireNonNull(defaultModelSettings, "Default model settings must not be null");
@@ -22,6 +52,25 @@ public record AppConfig(
         if (maxAgentIterations <= 0) {
             throw new IllegalArgumentException("Max agent iterations must be greater than zero");
         }
+        if (maxRequestContextChars < 1_024) {
+            throw new IllegalArgumentException("Maximum request context size must be at least 1024 characters");
+        }
+        if (maxToolResultChars < 128 || maxToolResultChars > maxRequestContextChars) {
+            throw new IllegalArgumentException(
+                    "Maximum tool result size must be at least 128 and no greater than the request context size"
+            );
+        }
+        if (maxTaskDurationSeconds <= 0) {
+            throw new IllegalArgumentException("Maximum task duration must be greater than zero");
+        }
+        if (maxTaskToolCalls <= 0) {
+            throw new IllegalArgumentException("Maximum task tool calls must be greater than zero");
+        }
+        if (maxIdenticalToolCalls <= 0) {
+            throw new IllegalArgumentException(
+                    "Maximum identical tool calls must be greater than zero"
+            );
+        }
     }
 
     /** Loads configuration from process environment variables. */
@@ -31,9 +80,7 @@ public record AppConfig(
 
     /**
      * Separated from load() to make configuration parsing deterministic and testable.
-     * Supported variables: HARNESS_PROVIDER, HARNESS_ENDPOINT, HARNESS_MODEL,
-     * HARNESS_API_KEY_ENV, HARNESS_CONNECT_TIMEOUT_SECONDS, HARNESS_REQUEST_TIMEOUT_SECONDS,
-     * HARNESS_WORKSPACE and HARNESS_MAX_AGENT_ITERATIONS.
+     * Supported variables include provider, workspace, context limits and task budgets.
      */
     public static AppConfig fromEnvironment(Map<String, String> environment, Path workingDirectory) {
         Objects.requireNonNull(environment, "Environment must not be null");
@@ -81,8 +128,27 @@ public record AppConfig(
         ));
 
         int maxAgentIterations = parsePositiveInt(environment, "HARNESS_MAX_AGENT_ITERATIONS", 50);
+        int maxRequestContextChars = parsePositiveInt(
+                environment, "HARNESS_MAX_REQUEST_CONTEXT_CHARS", DEFAULT_MAX_REQUEST_CONTEXT_CHARS);
+        int maxToolResultChars = parsePositiveInt(
+                environment, "HARNESS_MAX_TOOL_RESULT_CHARS", DEFAULT_MAX_TOOL_RESULT_CHARS);
+        int maxTaskDurationSeconds = parsePositiveInt(
+                environment, "HARNESS_MAX_TASK_DURATION_SECONDS", DEFAULT_MAX_TASK_DURATION_SECONDS);
+        int maxTaskToolCalls = parsePositiveInt(
+                environment, "HARNESS_MAX_TASK_TOOL_CALLS", DEFAULT_MAX_TASK_TOOL_CALLS);
+        int maxIdenticalToolCalls = parsePositiveInt(
+                environment, "HARNESS_MAX_IDENTICAL_TOOL_CALLS", DEFAULT_MAX_IDENTICAL_TOOL_CALLS);
 
-        return new AppConfig(modelSettings, workspace, maxAgentIterations);
+        return new AppConfig(
+                modelSettings,
+                workspace,
+                maxAgentIterations,
+                maxRequestContextChars,
+                maxToolResultChars,
+                maxTaskDurationSeconds,
+                maxTaskToolCalls,
+                maxIdenticalToolCalls
+        );
     }
 
     private static String valueOrDefault(Map<String, String> environment, String name, String defaultValue) {
