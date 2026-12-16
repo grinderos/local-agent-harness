@@ -7,6 +7,7 @@ import harness.agent.event.AgentExecutionEvent;
 import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
 import harness.api.ChatClient;
+import harness.cancellation.TaskCancelledException;
 import harness.config.RunMode;
 import harness.model.ChatMessage;
 import harness.model.ChatRequest;
@@ -26,9 +27,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-/**
- * Controls the LLM tool-calling loop. Diagnostic details are published as structured events.
- */
+/** Controls the LLM tool-calling loop. Diagnostic details are published as structured events. */
 public class Agent {
 
     private static final int MAX_SUMMARY_VALUE_LENGTH = 100;
@@ -43,10 +42,8 @@ public class Agent {
     private final ContextManager contextManager;
     private final ConversationCompactor conversationCompactor;
     private final TaskBudget taskBudget;
+    private final ChatClient compactionClient;
 
-    /**
-     * Creates an agent with the full AGENT tool policy for backwards compatibility.
-     */
     public Agent(ChatClient client, ToolRegistry toolRegistry, String model, int maxIterations) {
         this(client, toolRegistry, model, maxIterations, ToolPolicy.forMode(RunMode.AGENT));
     }
@@ -101,30 +98,36 @@ public class Agent {
         this.executionListener = Objects.requireNonNull(executionListener, "Agent execution listener must not be null");
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
         this.taskBudget = Objects.requireNonNull(taskBudget, "Task budget must not be null");
-        this.conversationCompactor = new ConversationCompactor(this.contextManager);
+        this.compactionClient = new ChatClient() {
+            @Override
+            public String model() {
+                return Agent.this.client.model();
+            }
 
+            @Override
+            public ChatResponse chat(ChatRequest request) throws IOException {
+                return Agent.this.client.chat(request, Agent.this.taskBudget.cancellationToken());
+            }
+        };
+        this.conversationCompactor = new ConversationCompactor(this.contextManager);
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("maxIterations must be greater than zero");
         }
         this.maxIterations = maxIterations;
     }
 
-    /** Runs the agent for a user task. */
     public String run(String userMessage) throws IOException {
         return runWithResult(userMessage, null).response();
     }
 
-    /** Runs the agent with an optional pre-generated plan. */
     public String run(String userMessage, AgentPlan plan) throws IOException {
         return runWithResult(userMessage, plan).response();
     }
 
-    /** Runs the agent and returns successful tool dispatches for workflow-level verification. */
     public AgentRunResult runWithResult(String userMessage) throws IOException {
         return runWithResult(userMessage, null);
     }
 
-    /** Runs the agent with an optional plan and returns successful tool dispatches. */
     public AgentRunResult runWithResult(String userMessage, AgentPlan plan) throws IOException {
         if (userMessage == null || userMessage.isBlank()) {
             throw new IllegalArgumentException("User message must not be empty");
@@ -150,18 +153,17 @@ public class Agent {
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
             taskBudget.checkTimeLimit("Agent model request");
             messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
-                    messages, client, model, toolDefinitions));
+                    messages, compactionClient, model, toolDefinitions));
             taskBudget.checkTimeLimit("Agent model request preparation");
 
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
             contextManager.validateRequest(request, "Agent");
-            ChatResponse response = client.chat(request);
+            ChatResponse response = client.chat(request, taskBudget.cancellationToken());
             taskBudget.checkTimeLimit("Agent model response");
 
             if (response == null || response.message() == null) {
                 throw new IOException("Agent received an empty assistant response");
             }
-
             ChatMessage assistantMessage = response.message();
             if (!"assistant".equals(assistantMessage.role())) {
                 throw new IOException("Agent received a response with an unexpected message role");
@@ -190,17 +192,11 @@ public class Agent {
                 );
             }
 
-            // Validate model-produced tool arguments before dispatching any requested operation.
             taskBudget.checkTimeLimit("Agent tool dispatch preparation");
             messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
-                    messages, client, model, toolDefinitions));
+                    messages, compactionClient, model, toolDefinitions));
             contextManager.validateRequest(
-                    new ChatRequest(model, messages, false, toolDefinitions),
-                    "Agent tool dispatch"
-            );
-
-            // Reserve the complete batch first: a partial batch must not execute if the
-            // remaining task operation budget cannot accommodate every requested call.
+                    new ChatRequest(model, messages, false, toolDefinitions), "Agent tool dispatch");
             taskBudget.reserveToolCalls(toolCalls, "Agent tool dispatch");
 
             for (ToolCall toolCall : toolCalls) {
@@ -212,7 +208,6 @@ public class Agent {
                 messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), execution.result()));
             }
         }
-
         throw new IllegalStateException("Agent finished unexpectedly");
     }
 
@@ -220,7 +215,6 @@ public class Agent {
         if (toolCall == null || toolCall.function() == null) {
             throw new IllegalArgumentException("Invalid tool call received from LLM");
         }
-
         FunctionCall function = toolCall.function();
         if (function.name() == null || function.name().isBlank()) {
             throw new IllegalArgumentException("Tool name must not be empty");
@@ -234,22 +228,23 @@ public class Agent {
         ));
 
         try {
-            String result = contextManager.limitToolResult(toolRegistry.execute(toolCall, toolPolicy));
+            String result = contextManager.limitToolResult(
+                    toolRegistry.execute(toolCall, toolPolicy, taskBudget.cancellationToken()));
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations, toolCall.id(),
                     function.name(), summary, arguments, result, true, Instant.now())
             );
             return new ToolExecution(result, true);
+        } catch (TaskCancelledException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             String errorMessage = exception.getMessage() != null
-                    ? exception.getMessage()
-                    : exception.getClass().getSimpleName();
+                    ? exception.getMessage() : exception.getClass().getSimpleName();
             String result = contextManager.limitToolResult("Tool execution failed: " + errorMessage);
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
-                    toolCall.id(), function.name(), summary, arguments,
-                    result, false, Instant.now()
-            ));
+                    toolCall.id(), function.name(), summary, arguments, result, false, Instant.now())
+            );
             return new ToolExecution(result, false);
         }
     }
@@ -276,7 +271,7 @@ public class Agent {
             case "search_in_files" -> "query=" + shortValue(args.get("query")) + " in " + (path.isBlank() ? "." : path);
             case "create_file", "write_file" -> path + " (content: " + length(args.get("content")) + " chars)";
             case "apply_patch" -> path + " (replace: " + length(args.get("old_text"))
-                                  + " chars; with: " + length(args.get("new_text")) + " chars)";
+                    + " chars; with: " + length(args.get("new_text")) + " chars)";
             case "maven" -> mavenSummary(args);
             case "git_status", "git_diff" -> "workspace";
             default -> args.isEmpty() ? "no arguments" : "arguments: " + args.keySet().stream()

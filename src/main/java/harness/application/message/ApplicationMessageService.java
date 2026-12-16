@@ -23,14 +23,21 @@ public final class ApplicationMessageService {
     private final TaskManager taskManager;
     private final Set<UUID> activeSessions = ConcurrentHashMap.newKeySet();
 
-    public ApplicationMessageService(
-            SessionService sessionService,
-            ChatService chatService,
-            TaskManager taskManager
-    ) {
+    public ApplicationMessageService(SessionService sessionService, ChatService chatService, TaskManager taskManager) {
         this.sessionService = Objects.requireNonNull(sessionService, "Session service must not be null");
         this.chatService = Objects.requireNonNull(chatService, "Chat service must not be null");
         this.taskManager = Objects.requireNonNull(taskManager, "Task manager must not be null");
+    }
+
+    /** Requests cancellation of an active PLAN/AGENT operation for the session. */
+    public boolean cancelTask(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        return taskManager.cancelTask(sessionId);
+    }
+
+    public boolean isTaskRunning(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        return taskManager.isTaskRunning(sessionId);
     }
 
     /** Sends one message through the workflow selected by the session's current mode. */
@@ -42,7 +49,6 @@ public final class ApplicationMessageService {
         if (!activeSessions.add(sessionId)) {
             throw new IllegalStateException("A task is already running for this session");
         }
-
         try {
             ChatSession session = sessionService.getSession(sessionId);
             return switch (session.mode()) {
@@ -65,8 +71,12 @@ public final class ApplicationMessageService {
         sessionService.appendMessage(session.id(), ChatMessage.user(content));
         try {
             TaskSnapshot task = taskManager.createPlan(session, content);
-            String response = formatResearch(task)
-                    + "\n\nPlan:\n" + task.plan().toPromptText();
+            if (task.state() == TaskState.CANCELLED) {
+                String response = "Task cancelled during workspace research or planning.";
+                sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
+                return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.CANCELLED, response);
+            }
+            String response = formatResearch(task) + "\n\nPlan:\n" + task.plan().toPromptText();
             sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
             return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.COMPLETED, response);
         } catch (IOException | RuntimeException exception) {
@@ -92,6 +102,15 @@ public final class ApplicationMessageService {
             response = formatResearch(task)
                     + "\n\nProposed plan (rejected):\n" + task.plan().toPromptText()
                     + "\n\nAgent execution was not started.";
+        } else if (task.state() == TaskState.CANCELLED) {
+            status = SessionMessageResult.Status.CANCELLED;
+            response = "Task cancelled.";
+            if (task.researchSummary() != null) {
+                response += "\n\n" + formatResearch(task);
+            }
+            if (task.plan() != null) {
+                response += "\n\nApproved plan:\n" + task.plan().toPromptText();
+            }
         } else {
             status = SessionMessageResult.Status.COMPLETED;
             response = formatResearch(task)
@@ -106,8 +125,7 @@ public final class ApplicationMessageService {
     private void appendFailureMessage(UUID sessionId, Exception exception) {
         String message = exception.getMessage();
         String reason = message == null || message.isBlank()
-                ? exception.getClass().getSimpleName()
-                : message;
+                ? exception.getClass().getSimpleName() : message;
         sessionService.appendMessage(sessionId, ChatMessage.assistant("Task failed: " + reason));
     }
 
