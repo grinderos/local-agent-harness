@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -35,9 +36,11 @@ public final class ConsoleApplication {
               /repo <directory>              Change the active workspace
               /model                        Show active model settings
               /model <provider> [model-id]   Change provider and optionally model
+              /send                         Enter multi-line message mode; finish with /end
               /exit                         Exit the application
 
-            Send a message by entering text without a leading '/'.
+            Send a one-line message by entering text without a leading '/'.
+            For multi-line prompts, enter /send, paste or type the text, then enter /end on a separate line.
             CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
             and creates a plan without modifying files or running builds. AGENT researches the workspace,
             asks for plan approval, and only then starts implementation with the permitted tools.
@@ -117,6 +120,7 @@ public final class ConsoleApplication {
                 case "use" -> switchSession(arguments);
                 case "repo" -> changeWorkspace(arguments);
                 case "model" -> changeModel(arguments);
+                case "send" -> sendMultilineMessage(arguments);
                 case "exit", "quit" -> {
                     exit(arguments);
                     return false;
@@ -127,6 +131,37 @@ public final class ConsoleApplication {
             output.println("Command failed: " + safeMessage(exception));
         }
         return true;
+    }
+
+    /** Reads one logical message until the explicit /end delimiter, preserving embedded newlines. */
+    private void sendMultilineMessage(String arguments) {
+        requireNoArguments("/send", arguments);
+        output.println("Enter message text. Finish with a line containing /end.");
+
+        List<String> lines = new ArrayList<>();
+        boolean terminated = false;
+        while (input.hasNextLine()) {
+            output.print("...> ");
+            output.flush();
+            String line = input.nextLine();
+            if ("/end".equals(line.trim())) {
+                terminated = true;
+                break;
+            }
+            lines.add(line);
+        }
+
+        if (!terminated) {
+            output.println("Multi-line message discarded: /end was not received.");
+            return;
+        }
+
+        String content = String.join("\n", lines);
+        if (content.isBlank()) {
+            output.println("Message is empty; nothing was sent.");
+            return;
+        }
+        sendMessage(content);
     }
 
     private void showHelp(String arguments) {

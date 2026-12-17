@@ -7,6 +7,7 @@ import harness.application.event.ApplicationEventPublisher;
 import harness.application.event.TaskStateChangedEvent;
 
 import java.io.PrintStream;
+import java.util.Locale;
 import java.util.Objects;
 
 /** Console adapter for concise task progress and detailed Agent execution events. */
@@ -62,8 +63,8 @@ public final class ConsoleEventPublisher implements ApplicationEventPublisher, A
         if (!event.successful()) {
             return "ERROR: " + preview(firstLine(result));
         }
-        if (result.toLowerCase().contains("cancelled")) {
-            return "CANCELLED";
+        if (isApprovalRejected(event.toolName(), result)) {
+            return "APPROVAL REJECTED";
         }
         if ("maven".equals(event.toolName())) {
             String status = result.lines()
@@ -72,7 +73,18 @@ public final class ConsoleEventPublisher implements ApplicationEventPublisher, A
                     .orElse("Maven finished; detailed output hidden");
             return preview(status);
         }
+        // Do not infer cancellation from arbitrary tool output: a filename or source snippet
+        // may legitimately contain the word "cancelled". Task cancellation is represented
+        // by the task state and the structured execution report.
         return "OK";
+    }
+
+    private boolean isApprovalRejected(String toolName, String result) {
+        String normalized = result.toLowerCase(Locale.ROOT).stripLeading();
+        return ("delete_file".equals(toolName)
+                && normalized.startsWith("deletion cancelled by user:"))
+                || ("maven".equals(toolName)
+                && normalized.startsWith("maven execution cancelled by user."));
     }
 
     private String firstLine(String value) {
