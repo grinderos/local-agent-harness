@@ -95,7 +95,8 @@ class TaskManagerStructuredReportTest {
 
     private static ChatResponse planResponse() {
         ToolCall call = new ToolCall("plan-call", new FunctionCall(0, "submit_plan", Map.of(
-                "steps", List.of(Map.of("id", 1, "description", "Create the marker file"))
+                "steps", List.of(Map.of("id", 1, "description", "Create the marker file")),
+                "files_to_change", List.of("created.txt")
         )));
         return new ChatResponse(MODEL,
                 new ChatMessage("assistant", null, null, null, null, List.of(call)), true);

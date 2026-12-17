@@ -4,18 +4,21 @@ import harness.agent.event.AgentExecutionEvent;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.approval.ApprovalHandler;
+import harness.application.approval.ApprovalRequest;
 import harness.application.approval.ApprovalType;
 import harness.application.chat.ChatService;
-import harness.application.message.ApplicationMessageService;
-import harness.application.session.SessionService;
 import harness.application.event.ApplicationEvent;
 import harness.application.event.TaskStateChangedEvent;
+import harness.application.message.ApplicationMessageService;
 import harness.application.session.ChatSession;
+import harness.application.session.SessionService;
 import harness.cancellation.CancellationToken;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
 import harness.config.RunMode;
+import harness.console.ConsoleApplication;
+import harness.console.approval.ConsoleApprovalHandler;
 import harness.execution.CommandExecutor;
 import harness.execution.ProcessCommandExecutor;
 import harness.model.ChatMessage;
@@ -26,7 +29,6 @@ import harness.model.ToolCall;
 import harness.persistence.session.InMemorySessionRepository;
 import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
-import harness.console.ConsoleApplication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,8 +37,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -44,8 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Scanner;
 import java.util.Queue;
+import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -65,14 +67,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** End-to-end task workflows using real workspace/Git tools and a scripted model. */
+/** End-to-end task workflows using real workspace/Git tools and scripted model responses. */
 class TaskWorkflowIntegrationTest {
 
     private static final String MODEL = "task-workflow-integration-test";
     private static final String CONFIG_PATH = "src/main/resources/application.yml";
+    private static final String CALCULATOR_PATH = "src/main/java/demo/Calculator.java";
+    private static final String POM_PATH = "pom.xml";
     private static final String ORIGINAL_CONFIG = "app:\n  name: before\n";
     private static final String UPDATED_CONFIG = "app:\n  name: after\n";
-    private static final Duration GIT_TIMEOUT = Duration.ofSeconds(30);
+    private static final String ORIGINAL_POM = "<project><maven.compiler.release>25</maven.compiler.release></project>\n";
+    private static final Duration PROCESS_TIMEOUT = Duration.ofSeconds(30);
 
     @TempDir
     Path temporaryDirectory;
@@ -84,9 +89,12 @@ class TaskWorkflowIntegrationTest {
     void setUp() throws Exception {
         workspace = temporaryDirectory.resolve("workspace");
         Files.createDirectories(workspace.resolve("src/main/resources"));
+        Files.createDirectories(workspace.resolve("src/main/java/demo"));
         Files.createDirectories(workspace.resolve("src/test/resources"));
         Files.writeString(workspace.resolve(CONFIG_PATH), ORIGINAL_CONFIG);
-
+        Files.writeString(workspace.resolve(CALCULATOR_PATH),
+                "package demo;\npublic class Calculator { public int add(int a, int b) { return a - b; } }\n");
+        Files.writeString(workspace.resolve(POM_PATH), ORIGINAL_POM);
         processExecutor = new ProcessCommandExecutor();
         initializeGitRepository();
     }
@@ -96,16 +104,20 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
+                fixed(planToolCall(List.of(CONFIG_PATH))),
                 fixed(toolCalls(
-                        toolCall("write", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
-                        toolCall("status", "git_status", Map.of()),
-                        toolCall("diff", "git_diff", Map.of()),
-                        toolCall("maven", "maven", Map.of("goal", "test"))
+                        toolRequest("write", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
+                        toolRequest("status", "git_status", Map.of()),
+                        toolRequest("diff", "git_diff", Map.of()),
+                        toolRequest("maven", "maven", Map.of("goal", "test"))
                 )),
                 fixed(finalResponse("Configuration updated and tests passed."))
         );
-        Fixture fixture = createFixture(client, request -> true);
+        List<ApprovalRequest> approvalRequests = new ArrayList<>();
+        Fixture fixture = createFixture(client, request -> {
+            approvalRequests.add(request);
+            return true;
+        });
 
         TaskSnapshot result = fixture.taskManager.executeAgentTask(fixture.session, "Update application name");
 
@@ -130,6 +142,11 @@ class TaskWorkflowIntegrationTest {
         assertEquals(0, report.validations().getFirst().exitCode());
         assertTrue(report.attentionItems().isEmpty());
         assertEquals(1, fixture.commandExecutor.mavenExecutions.get());
+        ApprovalRequest planApproval = approvalRequests.stream()
+                .filter(request -> request.type() == ApprovalType.EXECUTE_PLAN)
+                .findFirst().orElseThrow();
+        assertTrue(planApproval.details().get("plan")
+                .contains("Files allowed to change:\n- " + CONFIG_PATH));
 
         String gitStatus = resultOf(fixture.agentEvents, "git_status");
         String gitDiff = resultOf(fixture.agentEvents, "git_diff");
@@ -151,7 +168,7 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall())
+                fixed(planToolCall(List.of(CONFIG_PATH)))
         );
         List<ApprovalType> approvalRequests = new ArrayList<>();
         Fixture fixture = createFixture(client, request -> {
@@ -175,14 +192,14 @@ class TaskWorkflowIntegrationTest {
 
     @Test
     void shouldReportPartialSuccessWhenOneToolFailsAfterAnotherChangedARealFile() throws Exception {
+        String missingPath = "src/main/resources/missing.yml";
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
+                fixed(planToolCall(List.of(CONFIG_PATH, missingPath))),
                 fixed(toolCalls(
-                        toolCall("write-good", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
-                        toolCall("write-bad", "write_file", Map.of(
-                                "path", "src/main/resources/missing.yml", "content", "not created"))
+                        toolRequest("write-good", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
+                        toolRequest("write-bad", "write_file", Map.of("path", missingPath, "content", "not created"))
                 )),
                 fixed(finalResponse("The primary file was updated; one optional write failed."))
         );
@@ -193,7 +210,7 @@ class TaskWorkflowIntegrationTest {
         assertEquals(TaskState.COMPLETED, result.state());
         assertEquals(CompletionReason.PARTIAL_SUCCESS, result.executionReport().completionReason());
         assertEquals(UPDATED_CONFIG, Files.readString(workspace.resolve(CONFIG_PATH)));
-        assertFalse(Files.exists(workspace.resolve("src/main/resources/missing.yml")));
+        assertFalse(Files.exists(workspace.resolve(missingPath)));
         assertEquals(1, result.executionReport().fileChanges().size());
         assertEquals(CONFIG_PATH, result.executionReport().fileChanges().getFirst().path());
         assertTrue(result.executionReport().toolExecutions().stream()
@@ -209,9 +226,9 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
-                fixed(toolCalls(toolCall("create", "create_file", Map.of(
-                        "path", createdPath, "content", "feature.enabled=true\n")))),
+                fixed(planToolCall(List.of(createdPath))),
+                fixed(toolCall("create", "create_file", Map.of(
+                        "path", createdPath, "content", "feature.enabled=true\n"))),
                 failure(new IOException("Simulated model transport failure after file creation"))
         );
         Fixture fixture = createFixture(client, request -> true);
@@ -242,9 +259,9 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
-                fixed(toolCalls(toolCall("create", "create_file", Map.of(
-                        "path", createdPath, "content", "created.before.cancel=true\n")))),
+                fixed(planToolCall(List.of(createdPath))),
+                fixed(toolCall("create", "create_file", Map.of(
+                        "path", createdPath, "content", "created.before.cancel=true\n"))),
                 (request, token) -> {
                     blockedModelRequest.countDown();
                     try (CancellationToken.Registration ignored = token.onCancellation(
@@ -296,10 +313,10 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
+                fixed(planToolCall(List.of(CONFIG_PATH))),
                 fixed(toolCalls(
-                        toolCall("write", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
-                        toolCall("maven", "maven", Map.of("goal", "test"))
+                        toolRequest("write", "write_file", Map.of("path", CONFIG_PATH, "content", UPDATED_CONFIG)),
+                        toolRequest("maven", "maven", Map.of("goal", "test"))
                 )),
                 fixed(finalResponse("The file was updated; Maven was not run because approval was declined."))
         );
@@ -330,36 +347,33 @@ class TaskWorkflowIntegrationTest {
         ScriptedChatClient client = new ScriptedChatClient(
                 fixed(researchToolCall()),
                 fixed(finalResponse("Workspace research completed.")),
-                fixed(planToolCall()),
+                fixed(planToolCall(List.of(CONFIG_PATH))),
                 fixed(toolCalls(
-                        toolCall("write", "write_file", Map.of("path", CONFIG_PATH, "content", privateContent)),
-                        toolCall("maven", "maven", Map.of("goal", "test"))
+                        toolRequest("write", "write_file", Map.of("path", CONFIG_PATH, "content", privateContent)),
+                        toolRequest("maven", "maven", Map.of("goal", "test"))
                 )),
                 fixed(finalResponse("Configuration updated."))
         );
         TestCommandExecutor commandExecutor = new TestCommandExecutor(
-                new CommandExecutor.Result(0, "[INFO] BUILD SUCCESS", false, false));
-        ApprovalHandler approvals = request -> true;
-        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvals);
+                processExecutor, new CommandExecutor.Result(0, "[INFO] BUILD SUCCESS", false, false));
         ChatClientProvider provider = settings -> client;
         AppConfig config = AppConfig.fromEnvironment(Map.of(), workspace);
         SessionService sessionService = new SessionService(new InMemorySessionRepository(), config);
-        ChatSession session = sessionService.createSession(
-                RunMode.AGENT, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA));
-        ChatService chatService = new ChatService(sessionService, provider);
-        WorkspaceResearchService researchService = new WorkspaceResearchService(provider, registryFactory, 10);
-        PlanTaskService planTaskService = new PlanTaskService(provider, researchService);
-        AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
-                provider, registryFactory, 10);
-        TaskManager taskManager = new TaskManager(
-                planTaskService, agentTaskServiceFactory, approvals, new InMemoryTaskRepository());
-        ApplicationMessageService messageService = new ApplicationMessageService(
-                sessionService, chatService, taskManager);
-        String consoleInput = "Update application name\n/exit\n";
+        sessionService.createSession(RunMode.AGENT, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA));
+        String consoleInput = "Update application name\nAPPROVE\nRUN\n/exit\n";
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (Scanner scanner = new Scanner(new ByteArrayInputStream(
-                consoleInput.getBytes(StandardCharsets.UTF_8)));
+        try (Scanner scanner = new Scanner(new ByteArrayInputStream(consoleInput.getBytes(StandardCharsets.UTF_8)));
              PrintStream printStream = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+            ApprovalHandler approvals = new ConsoleApprovalHandler(scanner, printStream);
+            WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvals);
+            ChatService chatService = new ChatService(sessionService, provider);
+            WorkspaceResearchService researchService = new WorkspaceResearchService(provider, registryFactory, 10);
+            PlanTaskService planTaskService = new PlanTaskService(provider, researchService);
+            AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(provider, registryFactory, 10);
+            TaskManager taskManager = new TaskManager(
+                    planTaskService, agentTaskServiceFactory, approvals, new InMemoryTaskRepository());
+            ApplicationMessageService messageService = new ApplicationMessageService(
+                    sessionService, chatService, taskManager);
             new ConsoleApplication(scanner, printStream, sessionService, messageService).run();
         }
 
@@ -375,13 +389,56 @@ class TaskWorkflowIntegrationTest {
         assertEquals(1, commandExecutor.mavenExecutions.get());
     }
 
+    @Test
+    void shouldBlockBuildFileMutationAfterMavenReportsAnIncompatibleJdk() throws Exception {
+        ScriptedChatClient client = new ScriptedChatClient(
+                fixed(researchToolCall()),
+                fixed(finalResponse("Calculator source and its test were located.")),
+                fixed(planToolCall(List.of(CALCULATOR_PATH))),
+                fixed(toolCall("maven-first", "maven", Map.of("goal", "test"))),
+                fixed(toolCall("read-pom", "read_file", Map.of("path", POM_PATH))),
+                fixed(toolCall("rewrite-pom", "apply_patch", Map.of(
+                        "path", POM_PATH,
+                        "old_text", "<maven.compiler.release>25</maven.compiler.release>",
+                        "new_text", "<maven.compiler.release>21</maven.compiler.release>"))),
+                fixed(finalResponse("The build environment does not support Java 25. I did not modify pom.xml."))
+        );
+        CommandExecutor.Result jdkFailure = new CommandExecutor.Result(
+                1, "[ERROR] Fatal error compiling: error: release version 25 not supported", false, false);
+        Fixture fixture = createFixture(client, request -> true, jdkFailure);
+
+        TaskSnapshot result = fixture.taskManager.executeAgentTask(fixture.session,
+                "Fix Calculator.add. Change only " + CALCULATOR_PATH + ". Do not modify pom.xml.");
+
+        assertEquals(TaskState.COMPLETED, result.state());
+        assertEquals(CompletionReason.PARTIAL_SUCCESS, result.executionReport().completionReason());
+        assertEquals(ORIGINAL_POM, Files.readString(workspace.resolve(POM_PATH)));
+        assertTrue(result.executionReport().validations().stream()
+                .anyMatch(validation -> validation.status() == ValidationStatus.FAILED
+                        && Integer.valueOf(1).equals(validation.exitCode())));
+        assertTrue(result.executionReport().toolExecutions().stream()
+                .anyMatch(execution -> execution.toolName().equals("apply_patch")
+                        && execution.outcome() == ToolOutcome.FAILED
+                        && execution.outcomeSummary().contains("outside the approved plan scope")));
+        assertTrue(result.executionReport().fileChanges().isEmpty(),
+                "An out-of-scope pom.xml attempt must not be reported as a file change");
+        assertEquals(1, fixture.commandExecutor.mavenExecutions.get());
+    }
+
     private Fixture createFixture(ScriptedChatClient client, ApprovalHandler approvalHandler) {
-        TestCommandExecutor commandExecutor = new TestCommandExecutor(
+        return createFixture(client, approvalHandler,
                 new CommandExecutor.Result(0,
                         "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD SUCCESS",
                         false, false));
-        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
-                commandExecutor, approvalHandler);
+    }
+
+    private Fixture createFixture(
+            ScriptedChatClient client,
+            ApprovalHandler approvalHandler,
+            CommandExecutor.Result mavenResult
+    ) {
+        TestCommandExecutor commandExecutor = new TestCommandExecutor(processExecutor, mavenResult);
+        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
         ChatClientProvider clientProvider = settings -> client;
         List<ApplicationEvent> applicationEvents = new ArrayList<>();
         List<AgentExecutionEvent> agentEvents = new ArrayList<>();
@@ -403,7 +460,7 @@ class TaskWorkflowIntegrationTest {
         runGit("init");
         runGit("config", "--local", "user.name", "Harness Integration Tests");
         runGit("config", "--local", "user.email", "harness-integration-tests@example.invalid");
-        runGit("add", "--", CONFIG_PATH);
+        runGit("add", "--", CONFIG_PATH, CALCULATOR_PATH, POM_PATH);
         runGit("commit", "--quiet", "-m", "Initial test workspace");
     }
 
@@ -411,7 +468,7 @@ class TaskWorkflowIntegrationTest {
         List<String> command = new ArrayList<>();
         command.add("git");
         command.addAll(List.of(arguments));
-        CommandExecutor.Result result = processExecutor.execute(command, workspace, GIT_TIMEOUT);
+        CommandExecutor.Result result = processExecutor.execute(command, workspace, PROCESS_TIMEOUT);
         assertFalse(result.timedOut(), result.output());
         assertEquals(0, result.exitCode(), result.output());
         return result.output();
@@ -446,12 +503,13 @@ class TaskWorkflowIntegrationTest {
     }
 
     private static ChatResponse researchToolCall() {
-        return toolCalls(toolCall("research", "list_directory", Map.of("path", ".")));
+        return toolCalls(toolRequest("research", "list_directory", Map.of("path", ".")));
     }
 
-    private static ChatResponse planToolCall() {
-        return toolCalls(toolCall("plan", "submit_plan", Map.of(
-                "steps", List.of(Map.of("id", 1, "description", "Apply and verify the requested change"))
+    private static ChatResponse planToolCall(List<String> allowedFiles) {
+        return toolCalls(toolRequest("plan", "submit_plan", Map.of(
+                "steps", List.of(Map.of("id", 1, "description", "Apply and verify the requested change")),
+                "files_to_change", allowedFiles
         )));
     }
 
@@ -460,8 +518,14 @@ class TaskWorkflowIntegrationTest {
                 new ChatMessage("assistant", null, null, null, null, List.of(calls)), true);
     }
 
-    private static ToolCall toolCall(String id, String name, Map<String, Object> arguments) {
+    /** Creates a single ToolCall for composing multi-tool ChatResponses. */
+    private static ToolCall toolRequest(String id, String name, Map<String, Object> arguments) {
         return new ToolCall(id, new FunctionCall(0, name, arguments));
+    }
+
+    /** Creates a ChatResponse containing exactly one tool call, for scripted model steps. */
+    private static ChatResponse toolCall(String id, String name, Map<String, Object> arguments) {
+        return toolCalls(toolRequest(id, name, arguments));
     }
 
     private static ChatResponse finalResponse(String content) {
@@ -506,11 +570,13 @@ class TaskWorkflowIntegrationTest {
         }
     }
 
-    private final class TestCommandExecutor implements CommandExecutor {
+    private static final class TestCommandExecutor implements CommandExecutor {
+        private final ProcessCommandExecutor delegate;
         private final CommandExecutor.Result mavenResult;
         private final AtomicInteger mavenExecutions = new AtomicInteger();
 
-        private TestCommandExecutor(CommandExecutor.Result mavenResult) {
+        private TestCommandExecutor(ProcessCommandExecutor delegate, CommandExecutor.Result mavenResult) {
+            this.delegate = delegate;
             this.mavenResult = mavenResult;
         }
 
@@ -529,7 +595,7 @@ class TaskWorkflowIntegrationTest {
                 mavenExecutions.incrementAndGet();
                 return mavenResult;
             }
-            return processExecutor.execute(command, workingDirectory, timeout, cancellationToken);
+            return delegate.execute(command, workingDirectory, timeout, cancellationToken);
         }
 
         private boolean isMaven(List<String> command) {

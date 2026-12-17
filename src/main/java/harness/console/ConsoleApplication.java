@@ -41,6 +41,7 @@ public final class ConsoleApplication {
 
             Send a one-line message by entering text without a leading '/'.
             For multi-line prompts, enter /send, paste or type the text, then enter /end on a separate line.
+            When pasting, include a line break after /end; otherwise press Enter once to complete that delimiter line.
             CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
             and creates a plan without modifying files or running builds. AGENT researches the workspace,
             asks for plan approval, and only then starts implementation with the permitted tools.
@@ -137,18 +138,20 @@ public final class ConsoleApplication {
     private void sendMultilineMessage(String arguments) {
         requireNoArguments("/send", arguments);
         output.println("Enter message text. Finish with a line containing /end.");
+        output.println("[INFO] Enter next line text or finish with '/end'>");
+        output.flush();
 
         List<String> lines = new ArrayList<>();
         boolean terminated = false;
         while (input.hasNextLine()) {
-            output.print("...> ");
-            output.flush();
             String line = input.nextLine();
             if ("/end".equals(line.trim())) {
                 terminated = true;
                 break;
             }
             lines.add(line);
+            output.println("[INFO] Enter next line text or finish with '/end'>");
+            output.flush();
         }
 
         if (!terminated) {
