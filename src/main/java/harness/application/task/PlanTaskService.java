@@ -1,6 +1,7 @@
 package harness.application.task;
 
 import harness.agent.budget.TaskBudget;
+import harness.agent.event.AgentExecutionListener;
 import harness.agent.context.ContextManager;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
@@ -52,9 +53,21 @@ public final class PlanTaskService {
             String userTask,
             TaskBudget taskBudget
     ) throws IOException {
+        return researchWorkspace(session, userTask, taskBudget, AgentExecutionListener.noOp());
+    }
+
+    /** Executes workspace research and forwards trace events to the task-scoped recorder. */
+    public WorkspaceResearchResult researchWorkspace(
+            ChatSession session,
+            String userTask,
+            TaskBudget taskBudget,
+            AgentExecutionListener taskExecutionListener
+    ) throws IOException {
         Objects.requireNonNull(taskBudget, "Task budget must not be null");
+        Objects.requireNonNull(taskExecutionListener, "Task execution listener must not be null");
         taskBudget.checkTimeLimit("workspace research");
-        WorkspaceResearchResult result = workspaceResearchService.research(session, userTask, taskBudget);
+        WorkspaceResearchResult result = workspaceResearchService.research(
+                session, userTask, taskBudget, taskExecutionListener);
         taskBudget.checkTimeLimit("workspace research result");
         return result;
     }

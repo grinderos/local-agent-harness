@@ -33,8 +33,7 @@ public final class Main {
 
     static void main() {
         AppConfig appConfig = AppConfig.load();
-        ContextManager contextManager = new ContextManager(
-                appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
+        ContextManager contextManager = new ContextManager(appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
         TaskBudgetSettings taskBudgetSettings = new TaskBudgetSettings(
                 Duration.ofSeconds(appConfig.maxTaskDurationSeconds()),
                 appConfig.maxTaskToolCalls(),
@@ -47,13 +46,13 @@ public final class Main {
         ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, System.out);
         ConsoleEventPublisher eventPublisher = new ConsoleEventPublisher(System.out);
         ProcessCommandExecutor commandExecutor = new ProcessCommandExecutor();
-        WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(
-                commandExecutor,
-                approvalHandler
-        );
-
+        WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
         ChatService chatService = new ChatService(
-                sessionService, chatClientProvider, ApplicationEventPublisher.noOp(), contextManager);
+                sessionService,
+                chatClientProvider,
+                ApplicationEventPublisher.noOp(),
+                contextManager
+        );
         WorkspaceResearchService researchService = new WorkspaceResearchService(
                 chatClientProvider,
                 toolRegistryFactory,

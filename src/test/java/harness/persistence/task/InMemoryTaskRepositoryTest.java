@@ -1,6 +1,7 @@
 package harness.persistence.task;
 
 import harness.application.task.TaskSnapshot;
+import harness.application.task.TaskState;
 import harness.config.RunMode;
 import org.junit.jupiter.api.Test;
 
@@ -32,13 +33,13 @@ class InMemoryTaskRepositoryTest {
     void shouldReplaceTaskSnapshotWhenStateChanges() {
         InMemoryTaskRepository repository = new InMemoryTaskRepository();
         TaskSnapshot created = TaskSnapshot.create(UUID.randomUUID(), RunMode.PLAN, "Create a plan");
-        TaskSnapshot researching = created.withState(harness.application.task.TaskState.RESEARCHING);
+        TaskSnapshot researching = created.withState(TaskState.RESEARCHING);
 
         repository.save(created);
         repository.save(researching);
 
         assertEquals(1, repository.findBySessionId(created.sessionId()).size());
-        assertEquals(harness.application.task.TaskState.RESEARCHING,
+        assertEquals(TaskState.RESEARCHING,
                 repository.findById(created.id()).orElseThrow().state());
     }
 }

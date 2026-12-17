@@ -3,6 +3,7 @@ package harness.application.task;
 import harness.agent.AgentRunResult;
 import harness.agent.budget.TaskBudget;
 import harness.agent.budget.TaskBudgetSettings;
+import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
 import harness.application.approval.ApprovalHandler;
 import harness.application.approval.ApprovalRequest;
@@ -99,11 +100,13 @@ public final class TaskManager {
         ActiveTask activeTask = acquireTask(session.id());
         TaskBudget taskBudget = taskBudgetSettings.newBudget(activeTask.cancellationToken);
         try {
-            TaskSnapshot task = startTask(session, userTask);
+            TaskSnapshot task = startTask(session, userTask, activeTask);
             try {
                 taskBudget.checkTimeLimit("task startup");
                 task = transition(task, TaskState.RESEARCHING, "Inspecting workspace using read-only tools");
-                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask, taskBudget);
+                WorkspaceResearchResult research = planTaskService.researchWorkspace(
+                        session, userTask, taskBudget,
+                        activeTask.listenerFor(TaskExecutionReport.Phase.WORKSPACE_RESEARCH));
                 task = save(task.withResearch(research));
 
                 task = transition(task, TaskState.PLANNING, "Creating a plan from workspace findings");
@@ -132,11 +135,13 @@ public final class TaskManager {
         TaskBudget taskBudget = taskBudgetSettings.newBudget(activeTask.cancellationToken);
         ApprovalHandler taskApprovalHandler = new TaskBudgetApprovalHandler(approvalHandler, taskBudget);
         try {
-            TaskSnapshot task = startTask(session, userTask);
+            TaskSnapshot task = startTask(session, userTask, activeTask);
             try {
                 taskBudget.checkTimeLimit("task startup");
                 task = transition(task, TaskState.RESEARCHING, "Inspecting workspace using read-only tools");
-                WorkspaceResearchResult research = planTaskService.researchWorkspace(session, userTask, taskBudget);
+                WorkspaceResearchResult research = planTaskService.researchWorkspace(
+                        session, userTask, taskBudget,
+                        activeTask.listenerFor(TaskExecutionReport.Phase.WORKSPACE_RESEARCH));
                 task = save(task.withResearch(research));
 
                 task = transition(task, TaskState.PLANNING, "Creating an implementation plan from workspace findings");
@@ -158,7 +163,8 @@ public final class TaskManager {
 
                 task = transition(task, TaskState.RUNNING, "Plan approved; Agent execution started");
                 AgentRunResult execution = agentTaskServiceFactory.executeApprovedTask(
-                        session, userTask, research, plan, taskBudget, taskApprovalHandler);
+                        session, userTask, research, plan, taskBudget, taskApprovalHandler,
+                        activeTask.listenerFor(TaskExecutionReport.Phase.AGENT_EXECUTION));
                 taskBudget.checkTimeLimit("task completion");
                 if (!execution.completed()) {
                     throw new IOException("Agent execution did not complete within the configured iteration limit");
@@ -197,8 +203,9 @@ public final class TaskManager {
         }
     }
 
-    private TaskSnapshot startTask(ChatSession session, String userTask) {
+    private TaskSnapshot startTask(ChatSession session, String userTask, ActiveTask activeTask) {
         TaskSnapshot task = TaskSnapshot.create(session.id(), session.mode(), userTask);
+        activeTask.startRecorder(task.createdAt());
         save(task);
         publish(TaskStateChangedEvent.now(session.id(), task.id(), null, TaskState.NEW, "Task created"));
         return task;
@@ -210,7 +217,9 @@ public final class TaskManager {
                 return markCancelledLocked(activeTask, task,
                         new TaskCancelledException(activeTask.cancellationToken.cancellationReason()));
             }
-            TaskSnapshot terminal = transition(task, terminalState, message);
+            TaskExecutionReport report = activeTask.recorder.finish(terminalState, null);
+            TaskSnapshot withReport = save(task.withExecutionReport(report));
+            TaskSnapshot terminal = transition(withReport, terminalState, message);
             activeTask.finished = true;
             return terminal;
         }
@@ -228,7 +237,9 @@ public final class TaskManager {
             activeTask.finished = true;
             return task;
         }
-        TaskSnapshot cancelled = transition(task, TaskState.CANCELLED,
+        TaskExecutionReport report = activeTask.recorder.finish(TaskState.CANCELLED, safeMessage(exception));
+        TaskSnapshot withReport = save(task.withExecutionReport(report));
+        TaskSnapshot cancelled = transition(withReport, TaskState.CANCELLED,
                 "Task cancelled: " + safeMessage(exception));
         activeTask.finished = true;
         return cancelled;
@@ -258,8 +269,9 @@ public final class TaskManager {
                         new TaskCancelledException(activeTask.cancellationToken.cancellationReason()));
             }
             String reason = safeMessage(exception);
-            TaskSnapshot withFailure = save(task.withFailure(reason));
-            TaskSnapshot failed = transition(withFailure, TaskState.FAILED, "Task failed: " + reason);
+            TaskExecutionReport report = activeTask.recorder.finish(TaskState.FAILED, reason);
+            TaskSnapshot withFailureAndReport = save(task.withFailure(reason).withExecutionReport(report));
+            TaskSnapshot failed = transition(withFailureAndReport, TaskState.FAILED, "Task failed: " + reason);
             activeTask.finished = true;
             return failed;
         }
@@ -282,9 +294,24 @@ public final class TaskManager {
     private static final class ActiveTask {
         private final CancellationToken cancellationToken;
         private boolean finished;
+        private TaskExecutionRecorder recorder;
 
         private ActiveTask(CancellationToken cancellationToken) {
             this.cancellationToken = cancellationToken;
+        }
+
+        private void startRecorder(java.time.Instant startedAt) {
+            if (recorder != null) {
+                throw new IllegalStateException("Task execution recorder has already been initialized");
+            }
+            recorder = new TaskExecutionRecorder(startedAt);
+        }
+
+        private AgentExecutionListener listenerFor(TaskExecutionReport.Phase phase) {
+            if (recorder == null) {
+                throw new IllegalStateException("Task execution recorder has not been initialized");
+            }
+            return event -> recorder.accept(phase, event);
         }
     }
 }
