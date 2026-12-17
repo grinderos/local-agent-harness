@@ -6,7 +6,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 
-/** Application defaults loaded from environment variables. Secrets are not stored in this object. */
+/**
+ * Application defaults loaded from environment variables. Secrets are not stored in this object.
+ */
 public record AppConfig(
         ModelSettings defaultModelSettings,
         Path defaultWorkspace,
@@ -23,14 +25,25 @@ public record AppConfig(
     public static final int DEFAULT_MAX_TASK_DURATION_SECONDS = 1_800;
     public static final int DEFAULT_MAX_TASK_TOOL_CALLS = 100;
     public static final int DEFAULT_MAX_IDENTICAL_TOOL_CALLS = 2;
+    public static final String API_KEY_ENV = "HARNESS_API_KEY_ENV";
+    public static final String WORKSPACE_KEY_ENV = "HARNESS_WORKSPACE";
 
-    /** Retained for callers that construct configuration directly in tests or integrations. */
+    /**
+     * Retained for callers that construct configuration directly in tests or integrations.
+     */
     public AppConfig(ModelSettings defaultModelSettings, Path defaultWorkspace, int maxAgentIterations) {
-        this(defaultModelSettings, defaultWorkspace, maxAgentIterations,
-                DEFAULT_MAX_REQUEST_CONTEXT_CHARS, DEFAULT_MAX_TOOL_RESULT_CHARS);
+        this(
+                defaultModelSettings,
+                defaultWorkspace,
+                maxAgentIterations,
+                DEFAULT_MAX_REQUEST_CONTEXT_CHARS,
+                DEFAULT_MAX_TOOL_RESULT_CHARS
+        );
     }
 
-    /** Retained for callers that already supply the Stage 5.1 context limits. */
+    /**
+     * Retained for callers that already supply the Stage 5.1 context limits.
+     */
     public AppConfig(
             ModelSettings defaultModelSettings,
             Path defaultWorkspace,
@@ -38,9 +51,15 @@ public record AppConfig(
             int maxRequestContextChars,
             int maxToolResultChars
     ) {
-        this(defaultModelSettings, defaultWorkspace, maxAgentIterations,
-                maxRequestContextChars, maxToolResultChars,
-                DEFAULT_MAX_TASK_DURATION_SECONDS, DEFAULT_MAX_TASK_TOOL_CALLS, DEFAULT_MAX_IDENTICAL_TOOL_CALLS);
+        this(
+                defaultModelSettings,
+                defaultWorkspace,
+                maxAgentIterations,
+                maxRequestContextChars,
+                maxToolResultChars,
+                DEFAULT_MAX_TASK_DURATION_SECONDS,
+                DEFAULT_MAX_TASK_TOOL_CALLS,
+                DEFAULT_MAX_IDENTICAL_TOOL_CALLS);
     }
 
     public AppConfig {
@@ -67,13 +86,13 @@ public record AppConfig(
             throw new IllegalArgumentException("Maximum task tool calls must be greater than zero");
         }
         if (maxIdenticalToolCalls <= 0) {
-            throw new IllegalArgumentException(
-                    "Maximum identical tool calls must be greater than zero"
-            );
+            throw new IllegalArgumentException("Maximum identical tool calls must be greater than zero");
         }
     }
 
-    /** Loads configuration from process environment variables. */
+    /**
+     * Loads configuration from process environment variables.
+     */
     public static AppConfig load() {
         return fromEnvironment(System.getenv(), Path.of(System.getProperty("user.dir")));
     }
@@ -96,9 +115,12 @@ public record AppConfig(
         ));
 
         String model = valueOrDefault(environment, "HARNESS_MODEL", providerDefaults.model());
-        String apiKeyEnvironmentVariable = optionalValue(environment, "HARNESS_API_KEY_ENV");
-        if (!environment.containsKey("HARNESS_API_KEY_ENV")) {
+
+        String apiKeyEnvironmentVariable;
+        if ((apiKeyEnvironmentVariable = environment.get(API_KEY_ENV)) == null) {
             apiKeyEnvironmentVariable = providerDefaults.apiKeyEnvironmentVariable();
+        } else {
+            apiKeyEnvironmentVariable = apiKeyEnvironmentVariable.trim();
         }
 
         Duration connectTimeout = Duration.ofSeconds(parsePositiveInt(
@@ -121,11 +143,9 @@ public record AppConfig(
                 requestTimeout
         );
 
-        Path workspace = Path.of(valueOrDefault(
-                environment,
-                "HARNESS_WORKSPACE",
-                workingDirectory.toString()
-        ));
+        Path workspace = Path.of(
+                valueOrDefault(environment, WORKSPACE_KEY_ENV, workingDirectory.toString())
+        );
 
         int maxAgentIterations = parsePositiveInt(environment, "HARNESS_MAX_AGENT_ITERATIONS", 50);
         int maxRequestContextChars = parsePositiveInt(
@@ -154,11 +174,6 @@ public record AppConfig(
     private static String valueOrDefault(Map<String, String> environment, String name, String defaultValue) {
         String value = environment.get(name);
         return value == null || value.isBlank() ? defaultValue : value.trim();
-    }
-
-    private static String optionalValue(Map<String, String> environment, String name) {
-        String value = environment.get(name);
-        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static int parsePositiveInt(Map<String, String> environment, String name, int defaultValue) {

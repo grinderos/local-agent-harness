@@ -10,7 +10,9 @@ import harness.config.RunMode;
 import harness.model.ChatMessage;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,6 +40,12 @@ public final class ApplicationMessageService {
     public boolean isTaskRunning(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         return taskManager.isTaskRunning(sessionId);
+    }
+
+    /** Returns immutable task snapshots, including structured reports for failed tasks. */
+    public List<TaskSnapshot> getTasksForSession(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        return taskManager.getTasksForSession(sessionId);
     }
 
     /** Sends one message through the workflow selected by the session's current mode. */
@@ -74,11 +82,13 @@ public final class ApplicationMessageService {
             if (task.state() == TaskState.CANCELLED) {
                 String response = "Task cancelled during workspace research or planning.";
                 sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
-                return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.CANCELLED, response);
+                return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.CANCELLED,
+                        response, Optional.of(task.executionReport()));
             }
             String response = formatResearch(task) + "\n\nPlan:\n" + task.plan().toPromptText();
             sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
-            return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.COMPLETED, response);
+            return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.COMPLETED,
+                    response, Optional.of(task.executionReport()));
         } catch (IOException | RuntimeException exception) {
             appendFailureMessage(session.id(), exception);
             throw exception;
@@ -119,7 +129,7 @@ public final class ApplicationMessageService {
         }
 
         sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
-        return new SessionMessageResult(RunMode.AGENT, status, response);
+        return new SessionMessageResult(RunMode.AGENT, status, response, Optional.of(task.executionReport()));
     }
 
     private void appendFailureMessage(UUID sessionId, Exception exception) {

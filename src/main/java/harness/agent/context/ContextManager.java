@@ -110,8 +110,7 @@ public final class ContextManager {
         if (index <= 0 || index >= value.length()) {
             return index;
         }
-        if (Character.isHighSurrogate(value.charAt(index - 1))
-                && Character.isLowSurrogate(value.charAt(index))) {
+        if (Character.isHighSurrogate(value.charAt(index - 1)) && Character.isLowSurrogate(value.charAt(index))) {
             return moveForward ? index + 1 : index - 1;
         }
         return index;

@@ -4,6 +4,7 @@ import harness.agent.Agent;
 import harness.agent.AgentRunResult;
 import harness.agent.budget.TaskBudget;
 import harness.agent.context.ContextManager;
+import harness.agent.event.AgentExecutionEvent;
 import harness.agent.event.AgentExecutionListener;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
@@ -76,17 +77,24 @@ public final class WorkspaceResearchService {
         return research(session, userTask, TaskBudget.unlimited());
     }
 
-    /**
-     * Researches the selected workspace using only PLAN capabilities. At least one
-     * successful workspace read/search tool must run before findings are accepted.
-     */
     public WorkspaceResearchResult research(
             ChatSession session,
             String userTask,
             TaskBudget taskBudget
     ) throws IOException {
+        return research(session, userTask, taskBudget, AgentExecutionListener.noOp());
+    }
+
+    /** Records events from this research phase without leaking arguments or file contents into the report. */
+    public WorkspaceResearchResult research(
+            ChatSession session,
+            String userTask,
+            TaskBudget taskBudget,
+            AgentExecutionListener taskExecutionListener
+    ) throws IOException {
         Objects.requireNonNull(session, "Session must not be null");
         Objects.requireNonNull(taskBudget, "Task budget must not be null");
+        Objects.requireNonNull(taskExecutionListener, "Task execution listener must not be null");
         if (session.mode() != RunMode.PLAN && session.mode() != RunMode.AGENT) {
             throw new IllegalArgumentException("Workspace research requires a PLAN or AGENT session");
         }
@@ -110,7 +118,7 @@ public final class WorkspaceResearchService {
                 maxIterations,
                 ToolPolicy.forMode(RunMode.PLAN),
                 session.id(),
-                executionListener,
+                combineListeners(executionListener, taskExecutionListener),
                 contextManager,
                 taskBudget
         );
@@ -140,6 +148,25 @@ public final class WorkspaceResearchService {
         }
 
         return new WorkspaceResearchResult(summary, successfulReadTools);
+    }
+
+    private AgentExecutionListener combineListeners(
+            AgentExecutionListener applicationListener,
+            AgentExecutionListener taskListener
+    ) {
+        return event -> {
+            notifyListener(applicationListener, event);
+            notifyListener(taskListener, event);
+        };
+    }
+
+    private void notifyListener(AgentExecutionListener listener, AgentExecutionEvent event) {
+        try {
+            listener.onEvent(event);
+        } catch (RuntimeException exception) {
+            System.getLogger(WorkspaceResearchService.class.getName()).log(
+                    System.Logger.Level.WARNING, "Agent execution listener failed", exception);
+        }
     }
 
     private String buildResearchPrompt(ChatSession session, String userTask) {

@@ -4,6 +4,9 @@ import harness.application.message.ApplicationMessageService;
 import harness.application.message.SessionMessageResult;
 import harness.application.session.ChatSession;
 import harness.application.session.SessionService;
+import harness.application.task.TaskExecutionReport;
+import harness.application.task.TaskSnapshot;
+import harness.application.task.TaskState;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
 import harness.config.RunMode;
@@ -12,8 +15,8 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Scanner;
 import java.util.UUID;
@@ -102,7 +105,7 @@ public final class ConsoleApplication {
     private boolean executeCommand(String rawCommand) {
         int separator = firstWhitespace(rawCommand);
         String command = (separator < 0 ? rawCommand.substring(1) : rawCommand.substring(1, separator))
-                .toLowerCase(Locale.ROOT);
+                .toLowerCase(java.util.Locale.ROOT);
         String arguments = separator < 0 ? "" : rawCommand.substring(separator).trim();
 
         try {
@@ -237,10 +240,71 @@ public final class ConsoleApplication {
             output.println();
             output.println(result.mode() == RunMode.CHAT ? "Assistant:" : result.mode() + " result:");
             output.println(result.content());
+            result.executionReport().ifPresent(this::printExecutionReport);
             output.println();
         } catch (IOException | RuntimeException exception) {
             output.println("Request failed: " + safeMessage(exception));
+            printLatestFailedTaskReport(content);
         }
+    }
+
+    private void printLatestFailedTaskReport(String userRequest) {
+        try {
+            ChatSession session = activeSession();
+            if (session.mode() == RunMode.CHAT) {
+                return;
+            }
+            messageService.getTasksForSession(activeSessionId).stream()
+                    .filter(task -> task.state() == TaskState.FAILED
+                            && task.mode() == session.mode()
+                            && task.userRequest().equals(userRequest.trim()))
+                    .max(Comparator.comparing(TaskSnapshot::createdAt))
+                    .map(TaskSnapshot::executionReport)
+                    .ifPresent(this::printExecutionReport);
+        } catch (RuntimeException exception) {
+            System.getLogger(ConsoleApplication.class.getName()).log(
+                    System.Logger.Level.WARNING, "Failed to display the structured task report", exception);
+        }
+    }
+
+    private void printExecutionReport(TaskExecutionReport report) {
+        output.println();
+        output.println("Execution summary:");
+        output.println("  Outcome: " + report.completionReason());
+
+        if (!report.toolExecutions().isEmpty()) {
+            long succeeded = count(report, TaskExecutionReport.ToolOutcome.SUCCEEDED);
+            long failed = count(report, TaskExecutionReport.ToolOutcome.FAILED);
+            long rejected = count(report, TaskExecutionReport.ToolOutcome.APPROVAL_REJECTED);
+            long cancelled = count(report, TaskExecutionReport.ToolOutcome.CANCELLED);
+            long interrupted = count(report, TaskExecutionReport.ToolOutcome.INTERRUPTED);
+            output.printf("  Tool calls: %d (success: %d, failed: %d, approval rejected: %d, cancelled: %d, interrupted: %d)%n",
+                    report.toolExecutions().size(), succeeded, failed, rejected, cancelled, interrupted);
+        }
+
+        if (!report.fileChanges().isEmpty()) {
+            output.println("  Changed files:");
+            report.fileChanges().forEach(change ->
+                    output.println("    " + change.type() + " " + change.path()));
+        }
+
+        if (!report.validations().isEmpty()) {
+            output.println("  Validations:");
+            report.validations().forEach(validation -> {
+                String exitCode = validation.exitCode() == null ? "" : " (exit code " + validation.exitCode() + ")";
+                output.println("    " + validation.name() + " " + validation.invocationSummary()
+                        + " — " + validation.status() + exitCode);
+            });
+        }
+
+        if (!report.attentionItems().isEmpty()) {
+            output.println("  Needs attention:");
+            report.attentionItems().forEach(item -> output.println("    - " + item));
+        }
+    }
+
+    private long count(TaskExecutionReport report, TaskExecutionReport.ToolOutcome outcome) {
+        return report.toolExecutions().stream().filter(execution -> execution.outcome() == outcome).count();
     }
 
     private ChatSession activeSession() {

@@ -2,9 +2,9 @@
 
 **Дата первичной фиксации:** 2026-12-13  
 **Последнее обновление:** 2026-12-16  
-**Рабочая ветка:** `feature/request-cancelation`  
-**Исходный HEAD ветки:** `6a9c9fde9579a614213bb34a16fe365a7d1e58d7`  
-**Родительский коммит:** `c225b696750528114d656508fe5d04462b83991a`  
+**Рабочая ветка:** `feature/structured-task-results`  
+**Базовый HEAD ветки:** `032d151c13e16edbb650fedf815010d59ba51156`  
+**Базовая ветка:** `develop`  
 **План разработки:** [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)  
 **Назначение:** фиксировать фактическое состояние проекта, результаты проверок и незакрытые ограничения.
 
@@ -17,20 +17,18 @@
 | Параметр | Значение |
 |---|---|
 | Репозиторий | `grinderos/local-agent-harness` |
-| Рабочая ветка | `feature/request-cancelation` |
-| HEAD исходной ветки | `6a9c9fde9579a614213bb34a16fe365a7d1e58d7` |
-| Родительский коммит | `c225b696750528114d656508fe5d04462b83991a` |
-| Версия проекта в подготовленном пакете | `1.7.0` |
+| Рабочая ветка | `feature/structured-task-results` |
+| HEAD на момент начала Stage 5.5 | `032d151c13e16edbb650fedf815010d59ba51156` |
+| База ветки | `develop` (`032d151c13e16edbb650fedf815010d59ba51156`) |
+| Версия проекта | `1.7.0` |
 | Java release | `25` |
 | Build tool | Maven |
 | JSON | Jackson `2.18.12` |
 | Unit tests | JUnit Jupiter `5.10.2` |
 
-Версия в исходном `pom.xml` ветки была `1.6.4`; в подготовленном пакете она повышена до `1.7.0` для следующей версии, которая будет включена в `develop`.
+`feature/structured-task-results` создана от актуального `develop`. На момент начала Stage 5.5 обе ветки указывали на один HEAD. Версия `1.7.0` была включена в `develop`; на этом этапе номер версии не меняется.
 
-На момент подготовки пакета `feature/request-cancelation` опережает `develop` на 4 коммита и не отстаёт от него. HEAD `develop`: `bc5df0e770d8c702551bbb03b630b0ccf9bac9d7`. Это снимок состояния на момент подготовки, а не гарантия отсутствия последующих изменений.
-
-Изменения из этого пакета не отправлялись в GitHub и не коммитились.
+Изменения Stage 5.5 подготовлены локальным пакетом и ещё не отправлены в GitHub. Базовый HEAD в таблице не является новым commit SHA: исходники Stage 5.5 пока не закоммичены.
 
 ### Последние пользовательские результаты Maven
 
@@ -42,7 +40,7 @@
 | Stage 5.3 | `286 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 | Stage 5.4 | `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 
-Результаты сообщены пользователем после запусков на Java 25. Для Stage 5.4 пользователь подтвердил полный Maven suite.
+Результаты сообщены пользователем после запусков на Java 25. Stage 5.4 был успешно объединён в `develop`; полный Maven suite на обновлённом `develop` также прошёл: `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
 
 ---
 
@@ -65,6 +63,7 @@
 | Stage 5.2 | Безопасное сжатие завершённых Agent tool cycles и отдельная компактная история для CHAT | DONE — 270 тестов |
 | Stage 5.3 | Общий task budget, tool-call limits, повторные вызовы, пауза бюджета на approvals | DONE — 286 тестов |
 | Stage 5.4 | Сквозная отмена задач: Application Layer, Agent, HTTP-клиенты и дерево процессов | DONE — 300 тестов |
+| Stage 5.5 | Structured Task Results и диагностика частичного выполнения | IN PROGRESS — 13 новых тестов подготовлено, Maven проверка ожидается |
 
 ### Stage 5.1 — Context budgets
 
@@ -97,7 +96,7 @@
 
 ## 3. Stage 5.4 — Cancellation
 
-**Статус: DONE.** Пользователь сообщил результат полного `mvn clean compile test`: `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25.
+**Статус: DONE.** Пользователь сообщил результат полного Maven suite: `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25 / Windows.
 
 ### Реализовано
 
@@ -114,43 +113,81 @@
 
 В тестовый набор входят проверки `CancellationToken`, Agent, TaskBudget и TaskManager, отменяемых HTTP-вызовов Ollama/PolyStrata, завершения дерева процессов и отмены удаления файла во время ожидания approval. В частности, process-tree test запускает родительский Java-процесс и дочерний JVM и проверяет завершение обоих.
 
-Пользователь подтвердил полный результат `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25 / Windows.
-
 ### Ограничения текущего интерфейса
 
-- Текущий Console REPL синхронно ждёт завершения команды. Вызвать `ApplicationMessageService.cancelTask(sessionId)` можно из другого потока или будущего Desktop UI; интерактивная команда `/cancel` не реализована, поскольку REPL не читает ввод во время синхронного выполнения задачи.
-- Legacy `ConsoleApprovalHandler` блокирует поток на `Scanner`. При отмене во время такого prompt токен сразу получает сигнал, но сам prompt завершится только после ответа/закрытия ввода. Cancellation-aware overload позволяет будущему UI реализовать немедленное закрытие диалога.
-- Для пользовательских `ChatClient` и `CommandExecutor`, которые не переопределяют cancellation-aware overload, действует совместимый fallback: отмена проверяется до и после синхронной операции. Реальные Ollama/PolyStrata и `ProcessCommandExecutor` поддерживают отмену выполняющейся операции.
-- Отмена файловой операции, которая уже завершилась до поступления сигнала, не откатывает изменения. Перед разрушительными операциями token проверяется непосредственно перед их выполнением.
+- Текущий Console REPL синхронно ждёт завершения команды. Интерактивная команда `/cancel` не реализована, поскольку REPL не читает ввод во время синхронного выполнения задачи.
+- Legacy `ConsoleApprovalHandler` блокирует поток на `Scanner`. При отмене во время такого prompt токен сразу получает сигнал, но сам prompt завершится только после ответа/закрытия ввода.
+- Для пользовательских `ChatClient` и `CommandExecutor`, которые не переопределяют cancellation-aware overload, действует совместимый fallback: отмена проверяется до и после синхронной операции.
+- Отмена файловой операции, которая уже завершилась до поступления сигнала, не откатывает изменения.
 - CHAT остаётся отдельным conversational workflow и не управляется task cancellation API этого этапа.
 
-Отсутствие интерактивной команды `/cancel` в синхронной консоли является известным ограничением текущего frontend, а не незавершённостью сквозного cancellation API. Проверка отмены через Application Layer, HTTP и process tree покрыта автоматическими тестами. Полноценное интерактивное управление отменой относится к будущему Desktop UI.
+Отсутствие интерактивной команды `/cancel` в синхронной консоли является известным ограничением текущего frontend, а не незавершённостью сквозного cancellation API. Полноценное интерактивное управление отменой относится к будущему Desktop UI.
 
 ---
 
-## 4. Следующие этапы
+## 4. Stage 5.5 — Structured Task Results & Partial Failure Diagnostics
+
+**Статус: IN PROGRESS.** Подготовлена реализация и 13 новых тестов. Полный Maven suite на Java 25 пользователем ещё не запускался; этап не считается завершённым.
+
+### Подготовленная реализация
+
+- Добавлен immutable `TaskExecutionReport`, который хранит машинно-читаемые факты выполнения отдельно от текстового ответа модели.
+- Отчёт различает фазы `WORKSPACE_RESEARCH` и `AGENT_EXECUTION`, фиксирует tool calls, outcome каждого вызова, успешные файловые операции, Maven validation results и `attentionItems`.
+- Результат содержит отдельные причины завершения: `SUCCESS`, `PARTIAL_SUCCESS`, `PLAN_REJECTED`, `FAILED`, `ITERATION_LIMIT`, `CANCELLED`; `IN_PROGRESS` используется для незавершённого снимка.
+- Для tool calls различаются `SUCCEEDED`, `FAILED`, `APPROVAL_REJECTED`, `CANCELLED` и `INTERRUPTED`.
+- Maven report включает распознанный статус сборки, exit code и признак усечения вывода. Статус `BUILD FAILED` и timeout считаются ошибкой операции, даже если сама Maven-команда вернула текстовый результат штатно.
+- Из результатов `create_file`, `write_file`, `apply_patch` и `delete_file` извлекаются тип изменения и относительный путь.
+- `TaskManager` ведёт отдельный recorder для каждой активной задачи и сохраняет итоговый report в immutable `TaskSnapshot`, включая terminal failure/cancellation.
+- `SessionMessageResult` предоставляет optional report для обычного завершения, отказа плана и отмены. `ApplicationMessageService.getTasksForSession` позволяет frontend получить снимки завершившихся задач, в том числе с ошибкой.
+- Console показывает краткое summary при завершении задачи и при обработке terminal failure.
+- Текущий текстовый ответ Agent остаётся в `TaskSnapshot.response()`; он не подменяется структурированным отчётом и не трактуется как проверенный факт.
+
+### Данные и безопасность
+
+- Raw tool arguments, file contents и полный Maven stdout в отчёт не записываются.
+- Для search tools используется фиксированное описание операции без поискового запроса; для прочих операций сохраняется только краткая сводка.
+- Диагностические строки ограничены по длине; распространённые форматы credential-полей и Bearer credentials маскируются. Это best-effort redaction, а не гарантия обнаружения любых секретов.
+- Файловые изменения отражают успешные результаты соответствующих Harness tools. Они не заменяют фактический Git diff или независимую проверку workspace.
+- `attentionItems` фиксирует неуспешные/отклонённые/отменённые/незавершённые операции, task failure и достижение лимита итераций. Harness намеренно не пытается превращать текстовую самооценку модели о «незавершённой работе» в подтверждённый факт; narrative остаётся доступен отдельно.
+- Хранилище задач остаётся in-memory. Persistence не входит в Stage 5.5.
+
+### Подготовленные тесты
+
+Добавлено 13 тестов: unit cases для recorder (включая Maven failure, approval rejection, cancellation, iteration limit и отсутствие утечки аргументов/содержимого), TaskManager workflow test с реальным созданием файла и partial tool failure, а также Application Layer test, проверяющий доступность отчёта terminal failure через task snapshots.
+
+Ожидаемое количество тестов после Stage 5.5: `313` (базовые 300 + 13 новых). Это расчётное значение, не результат Maven запуска.
+
+### Проверки, которые должен выполнить пользователь
+
+- `mvn clean compile test` на Java 25 / Windows.
+- Проверить, что Console показывает changed files, tool outcomes, Maven status/exit code и attention items без дампа аргументов и полного вывода.
+- Проверить, что failed task snapshot можно получить через `ApplicationMessageService.getTasksForSession`.
+
+Stage 5.5 переводится в `DONE` только после успешного Maven suite и устранения обнаруженных регрессий.
+
+---
+
+## 5. Следующие этапы
 
 | Область | Статус | Плановый этап |
 |---|---|---|
-| Структурированный итоговый отчёт и диагностика partial failure | NOT STARTED | 5.5 |
-| Integration tests полного workflow, включая failure/cancellation/approval | NOT STARTED | 5.6 |
+| Структурированный итоговый отчёт и диагностика partial failure | IN PROGRESS — ожидается Maven-проверка | 5.5 |
+| Integration tests полного workflow для success/rejection/failure/cancellation/approval | NOT STARTED | 5.6 |
 | Gate готовности к самостоятельной разработке Harness | NOT PASSED | 6 |
 | Persistent sessions / task storage | NOT STARTED | 7 |
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
 | Windows packaging через `jpackage` | NOT STARTED | 9 |
 | Multi-workspace / multi-repository и YAML comparison/merge | PLANNED | 10 |
 
-### Предлагаемый следующий шаг: Stage 5.5
+### Stage 5.6 — следующий шаг после проверки Stage 5.5
 
-Добавить структурированный итог задачи, сохранив текущий текстовый ответ Agent. Итог должен различать подтверждённые Harness факты и самоотчёт модели: выполненные tool calls, реальные результаты операций, изменённые файлы, ошибки, результаты Maven/валидаций, незавершённую работу и причину завершения (успех, частичный успех, отказ, ошибка или отмена). Не вводить на этом этапе persistence и не подменять итоговый narrative одним DTO.
-
-После Stage 5.5 — Stage 5.6: интеграционные тесты полного workflow для success, rejection, failure, cancellation и approval, с проверкой реальных изменений workspace, Git diff и результатов команд.
+Добавить интеграционные тесты полного workflow для success, plan rejection, tool/build failure, approval rejection и cancellation. Проверять не только возвращаемые DTO, но и фактическое состояние workspace, Git diff/status, результат Maven и terminal state задачи. Stage 5.6 должен подтвердить согласованность structured report с побочными эффектами и реальным результатом операций.
 
 ---
 
-## 5. Gate готовности к самостоятельной разработке локальной моделью
+## 6. Gate готовности к самостоятельной разработке локальной моделью
 
-**Текущий статус: NOT PASSED.** Завершение Stage 5.1–5.4 является важным инфраструктурным checkpoint, но не означает, что Harness уже готов к автономному развитию.
+**Текущий статус: NOT PASSED.** Завершение Stage 5.1–5.4 является важным инфраструктурным checkpoint, но не означает, что Harness уже готов к автономному развитию. Stage 5.5 и 5.6 ещё требуют пользовательской проверки.
 
 - [x] Базовые capabilities и ToolPolicy блокируют запрещённые категории на уровне dispatch.
 - [x] Удаление и Maven требуют общего frontend-независимого `ApprovalHandler`.
@@ -159,7 +196,7 @@
 - [x] AGENT ждёт подтверждения плана; ручные сценарии отказа и одобрения выполнены.
 - [x] Ограничения размера контекста и tool outputs действуют для CHAT, Planner, Research и Agent.
 - [x] Действуют общий лимит tool calls и защита от повторных одинаковых вызовов.
-- [x] Сквозная отмена проверена автоматическими тестами для HTTP-запросов, process tree и гонки отмены во время approval; полный suite прошёл на Java 25/Windows.
+- [x] Сквозная отмена проверена автоматическими тестами для HTTP-запросов, process tree и approval race; полный suite прошёл на Java 25/Windows.
 - [ ] Git diff/status и Maven compile/test доступны модели; полный вывод возвращается в цикл и виден пользователю в достаточном для ревью виде.
 - [ ] Пользователь может просмотреть diff и структурированный итоговый отчёт перед принятием изменений.
 - [ ] Есть достаточные integration tests на policy enforcement, path safety, dispatch, Agent loop, budgets, cancellation и approval flow.
@@ -169,7 +206,7 @@
 
 ---
 
-## 6. История изменений
+## 7. История изменений
 
 ### 2026-12-15 — Stage 5.1: Context Control
 
@@ -206,8 +243,16 @@
 - Пользователь сообщил `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25 / Windows.
 - Реализация Stage 5.4 находится в коммите `6a9c9fde9579a614213bb34a16fe365a7d1e58d7`.
 
+### 2026-12-16 — Stage 5.5: Structured Task Results — подготовлено, проверка ожидается
+
+- Добавлен immutable `TaskExecutionReport` и task-scoped `TaskExecutionRecorder`.
+- События Agent связываются с конкретной задачей и фазой research/execution.
+- Фиксируются tool outcomes, file changes, Maven validation, approval rejection, partial failure, cancellation и iteration limit.
+- Report сохраняется в `TaskSnapshot`; application layer и Console получают структурированные данные без raw tool arguments и полного Maven stdout.
+- Добавлено 13 тестов. Требуется запуск полного Maven suite на Java 25 / Windows.
+
 ---
 
-## 7. Правило подтверждения этапов
+## 8. Правило подтверждения этапов
 
-Этап переводится в `DONE` после того, как пользователь сообщил результат `mvn clean compile test` или эквивалентного полного Maven suite на Java 25 и выполнены предусмотренные для этапа ручные сценарии. Когда ручной сценарий не поддерживается текущим frontend (например, интерактивный `/cancel` в синхронном REPL), это ограничение явно документируется, а статус этапа определяется по согласованным API-критериям и автоматическим тестам. Статус Gate 6 оценивается отдельно и не выводится автоматически из завершения этапов 5.1–5.4.
+Этап переводится в `DONE` после того, как пользователь сообщил результат `mvn clean compile test` или эквивалентного полного Maven suite на Java 25 и выполнены предусмотренные для этапа проверки. Когда ручной сценарий не поддерживается текущим frontend (например, интерактивный `/cancel` в синхронном REPL), это ограничение явно документируется, а статус этапа определяется по согласованным API-критериям и автоматическим тестам. Статус Gate 6 оценивается отдельно и не выводится автоматически из завершения этапов 5.1–5.6.
