@@ -76,18 +76,16 @@ class ConsoleApplicationTest {
     }
 
     @Test
-    void shouldSendOrdinaryInputThroughChatServiceAndPersistBothMessages() {
-        chatClient.addResponse(finalResponse("Hello from model"));
+    void shouldNotSendPlainTextWithoutSendCommand() {
+        chatClient.addResponse(finalResponse("This response must not be requested"));
 
         runConsole("Hello\n/exit\n");
 
         ChatSession session = sessionService.getSessions().getFirst();
-        assertEquals(2, session.messages().size());
-        assertEquals("user", session.messages().get(0).role());
-        assertEquals("Hello", session.messages().get(0).content());
-        assertEquals("assistant", session.messages().get(1).role());
-        assertEquals("Hello from model", session.messages().get(1).content());
-        assertTrue(outputText().contains("Hello from model"));
+        assertTrue(session.messages().isEmpty());
+        assertEquals(0, chatClient.requestCount);
+        assertTrue(outputText().contains(
+                "[INFO] To send a message, use /send, enter the text, then finish with /end."));
     }
 
     @Test
@@ -137,7 +135,7 @@ class ConsoleApplicationTest {
         ollamaClient.addResponse(finalResponse("Response from Ollama client"));
         clientsBySettings.put(ModelSettings.defaultsFor(ModelProvider.OLLAMA), ollamaClient);
 
-        runConsole("/model ollama\nPing\n/exit\n");
+        runConsole("/model ollama\n/send\nPing\n/end\n/exit\n");
 
         assertEquals(1, ollamaClient.requestCount);
         assertEquals(0, chatClient.requestCount);
@@ -178,7 +176,7 @@ class ConsoleApplicationTest {
         sessionService.createSession(RunMode.PLAN, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
-        runConsole("Create a small feature plan\n/exit\n");
+        runConsole("/send\nCreate a small feature plan\n/end\n/exit\n");
 
         ChatSession session = sessionService.getSessions().getFirst();
         assertEquals(2, session.messages().size());
@@ -194,7 +192,7 @@ class ConsoleApplicationTest {
         sessionService.createSession(RunMode.AGENT, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
-        runConsole("Implement a small change\nAPPROVE\n/exit\n");
+        runConsole("/send\nImplement a small change\n/end\nAPPROVE\n/exit\n");
 
         ChatSession session = sessionService.getSessions().getFirst();
         assertEquals(2, session.messages().size());
@@ -209,7 +207,7 @@ class ConsoleApplicationTest {
         sessionService.createSession(RunMode.AGENT, temporaryDirectory,
                 ModelSettings.defaultsFor(ModelProvider.OLLAMA));
 
-        runConsole("Implement a small change\nNO\n/exit\n");
+        runConsole("/send\nImplement a small change\n/end\nNO\n/exit\n");
 
         ChatSession session = sessionService.getSessions().getFirst();
         assertEquals(2, session.messages().size());
@@ -225,7 +223,7 @@ class ConsoleApplicationTest {
                 + "/repo\n"
                 + "/model ollama\n"
                 + "/model\n"
-                + "Ping\n"
+                + "/send\nPing\n/end\n"
                 + "/exit\n";
 
         runConsole(commands);

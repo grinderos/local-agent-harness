@@ -75,7 +75,9 @@ class ConsoleApplicationMultilineTest {
         assertEquals(1, client.requestCount);
         assertEquals(1, occurrences(outputText(), "Assistant:"));
         assertTrue(outputText().contains("Single response"));
-        assertTrue(outputText().contains("[INFO] Enter next line text or finish with '/end'>"));
+        assertEquals(1, occurrences(outputText(), "Enter message text. Finish with a line containing /end."));
+        assertFalse(outputText().contains("[INFO] Enter next line text or finish with '/end'>"),
+                "Multiline input must not print a continuation prompt for each line");
         assertFalse(outputText().contains("...>"), "Multiline mode must not print repeated continuation markers");
     }
 

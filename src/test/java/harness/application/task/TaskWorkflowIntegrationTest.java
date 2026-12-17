@@ -360,7 +360,7 @@ class TaskWorkflowIntegrationTest {
         AppConfig config = AppConfig.fromEnvironment(Map.of(), workspace);
         SessionService sessionService = new SessionService(new InMemorySessionRepository(), config);
         sessionService.createSession(RunMode.AGENT, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA));
-        String consoleInput = "Update application name\nAPPROVE\nRUN\n/exit\n";
+        String consoleInput = "/send\nUpdate application name\n/end\nAPPROVE\nRUN\n/exit\n";
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (Scanner scanner = new Scanner(new ByteArrayInputStream(consoleInput.getBytes(StandardCharsets.UTF_8)));
              PrintStream printStream = new PrintStream(output, true, StandardCharsets.UTF_8)) {

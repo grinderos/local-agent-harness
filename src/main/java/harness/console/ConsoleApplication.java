@@ -39,9 +39,9 @@ public final class ConsoleApplication {
               /send                         Enter multi-line message mode; finish with /end
               /exit                         Exit the application
 
-            Send a one-line message by entering text without a leading '/'.
-            For multi-line prompts, enter /send, paste or type the text, then enter /end on a separate line.
-            When pasting, include a line break after /end; otherwise press Enter once to complete that delimiter line.
+            Messages are sent only with /send. Enter or paste the message, then enter /end on a separate line.
+            Plain text entered at the main prompt is not sent; use /send to start a message.
+            When pasting, include a line break after /end; otherwise press Enter to complete that delimiter line.
             CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
             and creates a plan without modifying files or running builds. AGENT researches the workspace,
             asks for plan approval, and only then starts implementation with the permitted tools.
@@ -91,7 +91,7 @@ public final class ConsoleApplication {
             if (line.startsWith("/")) {
                 shouldContinue = executeCommand(line);
             } else {
-                sendMessage(line);
+                output.println("[INFO] To send a message, use /send, enter the text, then finish with /end.");
             }
         }
 
@@ -134,11 +134,10 @@ public final class ConsoleApplication {
         return true;
     }
 
-    /** Reads one logical message until the explicit /end delimiter, preserving embedded newlines. */
+    /** Reads one logical message until /end, preserving embedded and blank lines. */
     private void sendMultilineMessage(String arguments) {
         requireNoArguments("/send", arguments);
         output.println("Enter message text. Finish with a line containing /end.");
-        output.println("[INFO] Enter next line text or finish with '/end'>");
         output.flush();
 
         List<String> lines = new ArrayList<>();
@@ -150,8 +149,6 @@ public final class ConsoleApplication {
                 break;
             }
             lines.add(line);
-            output.println("[INFO] Enter next line text or finish with '/end'>");
-            output.flush();
         }
 
         if (!terminated) {
