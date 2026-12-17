@@ -73,9 +73,9 @@ class TaskManagerStructuredReportTest {
         TaskExecutionReport report = result.executionReport();
         assertEquals(CompletionReason.PARTIAL_SUCCESS, report.completionReason());
         assertEquals(3, report.toolExecutions().size());
-        assertEquals(Phase.WORKSPACE_RESEARCH, report.toolExecutions().get(0).phase());
-        assertEquals("list_directory", report.toolExecutions().get(0).toolName());
-        assertEquals(ToolOutcome.SUCCEEDED, report.toolExecutions().get(0).outcome());
+        assertEquals(Phase.WORKSPACE_RESEARCH, report.toolExecutions().getFirst().phase());
+        assertEquals("list_directory", report.toolExecutions().getFirst().toolName());
+        assertEquals(ToolOutcome.SUCCEEDED, report.toolExecutions().getFirst().outcome());
         assertEquals(Phase.AGENT_EXECUTION, report.toolExecutions().get(1).phase());
         assertEquals("create_file", report.toolExecutions().get(1).toolName());
         assertEquals(ToolOutcome.SUCCEEDED, report.toolExecutions().get(1).outcome());

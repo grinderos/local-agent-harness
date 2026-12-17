@@ -29,7 +29,6 @@ class TaskSnapshotExecutionReportTest {
     }
     @Test
     void shouldFinalizeInProgressReportWhenSnapshotMovesDirectlyToTerminalState() {
-        Instant createdAt = Instant.now();
         TaskSnapshot snapshot = TaskSnapshot.create(
                 UUID.randomUUID(), RunMode.PLAN, "Inspect workspace");
 
