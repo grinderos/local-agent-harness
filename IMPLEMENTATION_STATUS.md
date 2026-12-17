@@ -4,6 +4,7 @@
 **Последнее обновление:** 2026-12-17  
 **Рабочая ветка:** `feature/structured-task-results`  
 **HEAD на момент начала Stage 5.6:** `31e032297fabea9de5a563111fd6bad0b1431ed5`  
+**HEAD после завершения Stage 5.6:** `c44f857e8108bde077b1078978671c4bce4a6081`  
 **Базовая ветка:** `develop` (`032d151c13e16edbb650fedf815010d59ba51156`)  
 **План разработки:** [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)  
 **Назначение:** фиксировать фактическое состояние проекта, результаты проверок и незакрытые ограничения.
@@ -19,6 +20,7 @@
 | Репозиторий | `grinderos/local-agent-harness` |
 | Рабочая ветка | `feature/structured-task-results` |
 | HEAD на момент начала Stage 5.6 | `31e032297fabea9de5a563111fd6bad0b1431ed5` |
+| HEAD после завершения Stage 5.6 | `c44f857e8108bde077b1078978671c4bce4a6081` |
 | База ветки | `develop` (`032d151c13e16edbb650fedf815010d59ba51156`) |
 | Версия проекта в актуальной ветке | `1.7.1` |
 | Java release | `25` |
@@ -26,7 +28,7 @@
 | JSON | Jackson `2.18.12` |
 | Unit tests | JUnit Jupiter `5.10.2` |
 
-`feature/structured-task-results` содержит один коммит Stage 5.5 поверх `develop` и не отстаёт от него. В актуальном `pom.xml` ветки уже стоит версия `1.7.1`; этот пакет её не меняет.
+`feature/structured-task-results` содержит два коммита (Stage 5.5 и Stage 5.6) поверх `develop`: ветка опережает `develop` на 2 коммита и не отстаёт от него (`ahead_by=2`, `behind_by=0`). В актуальном `pom.xml` ветки стоит версия `1.7.1`; версия в рамках Stage 5.6 не менялась.
 
 ### Последние пользовательские результаты Maven
 
@@ -38,8 +40,9 @@
 | Stage 5.3 | `286 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 | Stage 5.4 | `300 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 | Stage 5.5 | `313 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
+| Stage 5.6 | `320 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` |
 
-Пользователь подтвердил полный Maven suite на Java 25 после обновления `feature/structured-task-results` с реализацией Stage 5.5.
+Пользователь подтвердил полный Maven suite на Java 25 после Stage 5.6: `320 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
 
 ---
 
@@ -63,7 +66,7 @@
 | Stage 5.3 | Общий task budget, tool-call limits, повторные вызовы, пауза бюджета на approvals | DONE — 286 тестов |
 | Stage 5.4 | Сквозная отмена задач: Application Layer, Agent, HTTP-клиенты и дерево процессов | DONE — 300 тестов |
 | Stage 5.5 | Structured Task Results и диагностика partial failure | DONE — 313 тестов |
-| Stage 5.6 | Integration tests полного task workflow и фактических side effects | IN PROGRESS — 7 тестов подготовлено |
+| Stage 5.6 | Integration tests полного task workflow и фактических side effects | DONE — 320 тестов |
 
 ### Stage 5.1 — Context budgets
 
@@ -121,7 +124,7 @@
 
 ## 3. Stage 5.6 — Integration tests полного workflow
 
-**Статус: IN PROGRESS.** Подготовлен `TaskWorkflowIntegrationTest` с 7 тестовыми сценариями. Maven suite после добавления этих тестов пользователем ещё не запускался.
+**Статус: DONE.** Пользователь подтвердил `320 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS` на Java 25 / Windows после добавления 7 integration tests.
 
 ### Покрываемые сценарии
 
@@ -139,12 +142,11 @@
 - Maven subprocess в integration test заменён детерминированным `CommandExecutor`, чтобы тест не запускал вложенную сборку проекта и не зависел от сети/локальной Maven-конфигурации. Проверяется обработка результата `BUILD SUCCESS` / exit code, а не сам Maven CLI.
 - Ответы модели задаются последовательностью scripted `ChatClient`; внешние LLM/provider не вызываются.
 
-### Проверка пользователя
+### Результат проверки пользователя
 
-- Запустить `mvn clean compile test` на Java 25 / Windows.
-- Ожидаемое количество: `320 tests` (313 + 7 новых), обычно `1 skipped`; это расчёт, не результат запуска.
-- Проверить, что Git доступен из `PATH`. Если Git отсутствует, интеграционный тест завершится ошибкой при инициализации временного репозитория.
-- После полного suite проверить результат тестов и сообщить Maven log. Этап не переводить в `DONE` до этого подтверждения.
+- Пользователь выполнил `mvn clean compile test` на Java 25 / Windows и подтвердил: `320 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS`.
+- Интеграционный тест использует настоящий Git во временном репозитории; успешный запуск suite также подтверждает доступность Git из `PATH` в тестовой среде.
+- Maven subprocess внутри integration tests заменён детерминированным `CommandExecutor`. Поэтому проверена обработка результата Maven и формирование отчёта, но не реальный запуск Maven CLI как действия модели в end-to-end задаче. Это остаётся отдельной проверкой для Gate 6.
 
 ---
 
@@ -153,7 +155,7 @@
 | Область | Статус | Плановый этап |
 |---|---|---|
 | Structured Task Results и partial failure diagnostics | DONE — 313 тестов | 5.5 |
-| Integration tests полного workflow | IN PROGRESS — 7 тестов подготовлено | 5.6 |
+| Integration tests полного workflow | DONE — 320 тестов | 5.6 |
 | Gate готовности к самостоятельной разработке Harness | NOT PASSED | 6 |
 | Persistent sessions / task storage | NOT STARTED | 7 |
 | JavaFX 25 Desktop UI | NOT STARTED | 8 |
@@ -164,7 +166,7 @@
 
 ## 5. Gate готовности к самостоятельной разработке локальной моделью
 
-**Текущий статус: NOT PASSED.** Завершение Stage 5.1–5.5 — инфраструктурная основа, но не означает, что Harness уже готов к автономному развитию.
+**Текущий статус: NOT PASSED.** Stage 5.1–5.6 завершены и дают необходимую инфраструктурную основу, но не доказывают готовность Harness к самостоятельной разработке локальной моделью. Критерии Gate ниже остаются предметом отдельной проверки.
 
 - [x] Базовые capabilities и ToolPolicy блокируют запрещённые категории на уровне dispatch.
 - [x] Удаление и Maven требуют общего frontend-независимого `ApprovalHandler`.
@@ -180,7 +182,9 @@
 - [ ] Есть достаточные integration tests на policy enforcement, path safety, dispatch, Agent loop, budgets, cancellation и approval flow.
 - [ ] Проверен законченный end-to-end сценарий на отдельной тестовой задаче с реальным stdout Maven.
 
-Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического прогона. Наличие отдельных компонентов не означает автоматического прохождения Gate.
+Stage 5.6 добавил 7 integration tests полного workflow: успешное выполнение, отказ от плана, partial success, failure после side effect, cancellation, отказ в Maven approval и Console summary. Они используют реальный filesystem/Git, scripted ChatClient и подменённый Maven executor. Критерий практического end-to-end прогона с реальным Maven stdout остаётся невыполненным.
+
+Решение о прохождении Gate принимается после анализа актуальной ветки, тестов и практического прогона. Наличие отдельных компонентов или успешный полный Maven suite не означает автоматического прохождения этапа.
 
 ---
 
