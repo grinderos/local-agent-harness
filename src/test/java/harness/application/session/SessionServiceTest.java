@@ -1,5 +1,6 @@
 package harness.application.session;
 
+import harness.agent.planning.AgentPlan;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
@@ -10,11 +11,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +70,51 @@ class SessionServiceTest {
         assertEquals("Refactoring", updated.title());
         assertEquals(RunMode.AGENT, updated.mode());
         assertEquals(1, updated.messages().size());
+    }
+
+    @Test
+    void shouldPersistPlanDraftApprovalAndExplicitClearInTheSessionRepository() {
+        ChatSession created = sessionService.createSession(RunMode.PLAN);
+        SessionPlanState draft = SessionPlanState.draft(
+                "Fix Calculator",
+                new AgentPlan(List.of(new AgentPlan.Step(1, "Fix and test Calculator")),
+                        List.of("src/main/java/demo/Calculator.java")),
+                "Calculator implementation and tests were found.",
+                List.of("read_file"));
+
+        ChatSession withDraft = sessionService.savePlanState(created.id(), draft);
+        ChatSession approved = sessionService.approveCurrentPlan(created.id());
+        ChatSession cleared = sessionService.clearPlanState(created.id());
+
+        assertEquals(draft, withDraft.planState());
+        assertTrue(approved.planState().isApproved());
+        assertEquals(draft.plan(), approved.planState().plan());
+        assertNull(cleared.planState());
+        assertNull(sessionService.getSession(created.id()).planState());
+    }
+
+    @Test
+    void shouldRejectApprovalWhenSessionHasNoPlan() {
+        ChatSession created = sessionService.createSession();
+
+        assertThrows(IllegalStateException.class, () -> sessionService.approveCurrentPlan(created.id()));
+    }
+
+    @Test
+    void shouldInvalidatePersistedPlanWhenWorkspaceChanges() {
+        ChatSession created = sessionService.createSession(RunMode.AGENT)
+                .withPlanState(SessionPlanState.draft(
+                        "Fix Calculator",
+                        new AgentPlan(List.of(new AgentPlan.Step(1, "Fix and test Calculator")),
+                                List.of("src/main/java/demo/Calculator.java")),
+                        "Calculator implementation and tests were found.",
+                        List.of("read_file")));
+        sessionService.savePlanState(created.id(), created.planState());
+
+        ChatSession changed = sessionService.changeWorkspace(created.id(), Path.of("other-workspace"));
+
+        assertNull(changed.planState());
+        assertNull(sessionService.getSession(created.id()).planState());
     }
 
     @Test

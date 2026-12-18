@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Immutable state of one conversation. */
+/** Immutable state of one conversation, including its current plan lifecycle state. */
 public record ChatSession(
         UUID id,
         String title,
@@ -19,8 +19,23 @@ public record ChatSession(
         ModelSettings modelSettings,
         List<ChatMessage> messages,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        SessionPlanState planState
 ) {
+
+    /** Source-compatible constructor for callers that do not yet supply session plan state. */
+    public ChatSession(
+            UUID id,
+            String title,
+            RunMode mode,
+            Path workspace,
+            ModelSettings modelSettings,
+            List<ChatMessage> messages,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(id, title, mode, workspace, modelSettings, messages, createdAt, updatedAt, null);
+    }
 
     public ChatSession {
         Objects.requireNonNull(id, "Session id must not be null");
@@ -57,7 +72,8 @@ public record ChatSession(
                 modelSettings,
                 List.of(),
                 now,
-                now
+                now,
+                null
         );
     }
 
@@ -65,23 +81,39 @@ public record ChatSession(
         Objects.requireNonNull(message, "Message must not be null");
         var updatedMessages = new java.util.ArrayList<>(messages);
         updatedMessages.add(message);
-        return copy(title, mode, workspace, modelSettings, updatedMessages);
+        return copy(title, mode, workspace, modelSettings, updatedMessages, planState);
     }
 
     public ChatSession withTitle(String newTitle) {
-        return copy(newTitle, mode, workspace, modelSettings, messages);
+        return copy(newTitle, mode, workspace, modelSettings, messages, planState);
     }
 
     public ChatSession withMode(RunMode newMode) {
-        return copy(title, newMode, workspace, modelSettings, messages);
+        return copy(title, newMode, workspace, modelSettings, messages, planState);
     }
 
+    /** A plan is workspace-specific; changing workspace invalidates it and all approved scope. */
     public ChatSession withWorkspace(Path newWorkspace) {
-        return copy(title, mode, newWorkspace, modelSettings, messages);
+        Objects.requireNonNull(newWorkspace, "Workspace must not be null");
+        Path normalized = newWorkspace.toAbsolutePath().normalize();
+        SessionPlanState retainedPlan = workspace.equals(normalized) ? planState : null;
+        return copy(title, mode, normalized, modelSettings, messages, retainedPlan);
     }
 
     public ChatSession withModelSettings(ModelSettings newModelSettings) {
-        return copy(title, mode, workspace, newModelSettings, messages);
+        return copy(title, mode, workspace, newModelSettings, messages, planState);
+    }
+
+    public ChatSession withPlanState(SessionPlanState newPlanState) {
+        return copy(title, mode, workspace, modelSettings, messages,
+                Objects.requireNonNull(newPlanState, "Session plan state must not be null"));
+    }
+
+    public ChatSession withoutPlanState() {
+        if (planState == null) {
+            return this;
+        }
+        return copy(title, mode, workspace, modelSettings, messages, null);
     }
 
     private ChatSession copy(
@@ -89,11 +121,15 @@ public record ChatSession(
             RunMode newMode,
             Path newWorkspace,
             ModelSettings newModelSettings,
-            List<ChatMessage> newMessages
+            List<ChatMessage> newMessages,
+            SessionPlanState newPlanState
     ) {
         Instant now = Instant.now();
         if (now.isBefore(createdAt)) {
             now = createdAt;
+        }
+        if (now.isBefore(updatedAt)) {
+            now = updatedAt;
         }
 
         return new ChatSession(
@@ -104,7 +140,8 @@ public record ChatSession(
                 newModelSettings,
                 newMessages,
                 createdAt,
-                now
+                now,
+                newPlanState
         );
     }
 }
