@@ -17,6 +17,7 @@ import harness.cancellation.CancellationToken;
 import harness.cancellation.TaskCancelledException;
 import harness.config.RunMode;
 import harness.model.ChatMessage;
+import harness.tools.ScopeExtensionCommitter;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** Coordinates research, planning, approval, execution and cancellation of application tasks. */
@@ -180,6 +182,7 @@ public final class TaskManager {
         try {
             TaskSnapshot task = startTask(session, userTask, activeTask);
             List<ChatMessage> enrichedHistory = enrichSessionHistory(session.id(), task.id(), sessionHistory);
+            AtomicReference<SessionPlanState> activePlanState = new AtomicReference<>();
             try {
                 taskBudget.checkTimeLimit("task startup");
                 SessionPlanState currentState = session.planState();
@@ -245,23 +248,35 @@ public final class TaskManager {
                     task = save(task.withPlanApproval(true));
                 }
 
+                activePlanState.set(approvedState);
                 task = transition(task, TaskState.RUNNING,
                         approvalRequired ? "Plan approved; Agent execution started" : "Continuing with the approved session plan");
                 String historyContext = planTaskService.renderSessionHistory(session, enrichedHistory, taskBudget);
-                String agentTaskContext = buildAgentTaskContext(
-                        approvedState, userTask, historyContext);
+                String agentTaskContext = buildAgentTaskContext(approvedState, userTask, historyContext);
+                ScopeExtensionCommitter scopeExtensionCommitter = (additionalPaths, reason) -> {
+                    SessionPlanState current = activePlanState.get();
+                    if (current == null || !current.isApproved()) {
+                        throw new IllegalStateException("An approved session plan is required to extend file scope");
+                    }
+                    SessionPlanState updated = current.withApprovedScopeExtension(additionalPaths, reason);
+                    planStateUpdater.accept(updated);
+                    activePlanState.set(updated);
+                };
                 AgentRunResult execution = agentTaskServiceFactory.executeApprovedTask(
                         session, agentTaskContext, research, plan, taskBudget, taskApprovalHandler,
-                        activeTask.listenerFor(TaskExecutionReport.Phase.AGENT_EXECUTION));
+                        activeTask.listenerFor(TaskExecutionReport.Phase.AGENT_EXECUTION), scopeExtensionCommitter);
                 taskBudget.checkTimeLimit("task completion");
                 if (!execution.completed()) {
                     throw new IOException("Agent execution did not complete within the configured iteration limit");
                 }
-                task = save(task.withResponse(execution.response()));
+                SessionPlanState latestPlanState = activePlanState.get();
+                task = save(task.withPlan(latestPlanState.plan()).withResponse(execution.response()));
                 return finishTask(activeTask, task, TaskState.COMPLETED, "Agent task completed");
             } catch (TaskCancelledException exception) {
+                task = saveLatestPlan(task, activePlanState);
                 return markCancelled(activeTask, task, exception);
             } catch (IOException | RuntimeException exception) {
+                task = saveLatestPlan(task, activePlanState);
                 TaskSnapshot terminal = markFailedOrCancelled(activeTask, task, exception);
                 if (terminal.state() == TaskState.CANCELLED) {
                     return terminal;
@@ -271,6 +286,14 @@ public final class TaskManager {
         } finally {
             activeTasks.remove(session.id(), activeTask);
         }
+    }
+
+    private TaskSnapshot saveLatestPlan(TaskSnapshot task, AtomicReference<SessionPlanState> activePlanState) {
+        SessionPlanState latest = activePlanState.get();
+        if (latest == null || latest.plan().equals(task.plan())) {
+            return task;
+        }
+        return save(task.withPlan(latest.plan()));
     }
 
     private String buildAgentTaskContext(
