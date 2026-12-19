@@ -56,9 +56,15 @@ Maven execution и validation result фиксируются в `TaskExecutionRep
 | 1 | SessionPlanState в ChatSession, методы SessionService, инварианты workspace | DONE — 341 tests green |
 | 2 | Переиспользование плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
 | 3 | Maven в PLAN/AGENT research | DONE — Maven в обоих режимах, отдельный `RUN`, результаты ручного E2E подтверждены |
-| 4 | Динамическое расширение файлового scope | PREPARED — Agent вызывает отдельный tool; дополнительные файлы заблокированы до `ALLOW`; аудит и лимит 32 проверяются тестами |
+| 4 | Динамическое расширение файлового scope | DONE — 372 tests green (0 failures/errors, 1 skipped); ручные allow/reject/persistence подтверждены; лимит 32 покрыт автоматическими тестами |
 | 5 | ConsoleInput и approval timeout 10 минут | NOT STARTED — таймаут безопасно отклоняет операцию; следующий ввод не теряется |
 | 6 | Документация, интеграционные и ручные проверки | NOT STARTED — полный Maven suite и Gate-проверки проходят на JDK 25 |
+
+## Результат Stage 4
+
+Пользователь подтвердил полный Maven suite на Java 25: 372 теста, 0 failures, 0 errors, 1 skipped; `BUILD SUCCESS`. Ручной E2E подтвердил разрешение расширения через `ALLOW`, отказ через `CANCEL`, сохранение одобренного scope между задачами одной сессии и отдельное подтверждение `RUN` для Maven. Лимит 32 файла и безопасное поведение при сбое persistence покрыты автоматическими тестами; отдельного ручного прогона этих двух граничных сценариев нет.
+
+По итогам E2E также зафиксированы два замечания перед Gate 6: после успешного повторного Maven запуска отчёт сохраняет `PARTIAL_SUCCESS` из-за предыдущей неудачной попытки; research summary последующих задач может повторно показывать устаревший `BUILD FAILED` как текущую информацию. См. `IMPLEMENTATION_STATUS.md`.
 
 ## Рабочие ограничения
 

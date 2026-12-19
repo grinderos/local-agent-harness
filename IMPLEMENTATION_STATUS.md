@@ -41,7 +41,7 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит пров�
 | Stage 1 — session plan state | DONE | 341 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 2 — session plan reuse and transcript context | DONE | 354 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 3 — Maven in PLAN/AGENT research | DONE | Пользователь подтвердил hotfix и ручной PLAN/AGENT Maven E2E; точный полный suite count не сообщён |
-| Stage 4 — dynamic approved file-scope extension | PREPARED | Реализация и тесты подготовлены; ожидается Maven suite на Java 25 |
+| Stage 4 — dynamic approved file-scope extension | DONE | 372 tests, 0 failures, 0 errors, 1 skipped; ручной E2E allow/reject/persistence подтверждён |
 | Gate 6 — readiness | NOT PASSED | Нужны ручные проверки file scope, approval timeout и полный Gate checklist |
 
 ## 2. Согласованный scope ветки `feature/session-plan`
@@ -102,7 +102,16 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит пров�
 
 ## 6. Этап 4 — динамическое расширение файлового scope
 
-**Статус: PREPARED — ожидается полный Maven suite пользователя на Java 25.**
+**Статус: DONE — полный Maven suite и основные ручные E2E-сценарии подтверждены пользователем.**
+
+Подтверждённый результат пользователя на Java 25:
+
+```text
+Tests run: 372, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+Ручной E2E-протокол подтвердил одобренное расширение через `ALLOW`, отказ через `CANCEL` без изменения файлов, сохранение расширенного scope для следующей задачи той же сессии и отдельное подтверждение `RUN` для Maven. Лимит 32 файла покрыт автоматическими тестами; отдельного ручного прогона лимита в приложенном протоколе нет.
 
 Подготовлено:
 
@@ -115,17 +124,24 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит пров�
 - Итоговый `TaskSnapshot.plan` отражает scope после расширений. Отказ `ALLOW` фиксируется как `APPROVAL_REJECTED` в execution report.
 - В реестре без session-state committer инструмент расширения не регистрируется — совместимые прямые вызовы fail closed.
 
-Ожидаемый полный suite: 372 теста (356 Stage 3 baseline + 16 новых). Это расчёт до запуска пользователем.
+Фактический результат полного suite: 372 теста, 0 failures, 0 errors, 1 skipped; `BUILD SUCCESS`. Расчёт `356 + 16` совпал с фактическим счётчиком.
 
-## 7. Следующие этапы
+## 7. Замечания по результатам ручного Stage 4 E2E
+
+1. **Агрегация validation в TaskExecutionReport.** В нескольких задачах первый запуск Maven завершился `BUILD FAILED`, после исправления повторный запуск завершился `BUILD SUCCESS`, но итог остался `PARTIAL_SUCCESS`, а первоначальная ошибка продолжила отображаться в `Needs attention`. История попыток должна сохраняться, однако финальный статус и активные замечания должны учитывать последнюю validation по соответствующей проверке. Исправить до Gate 6.
+2. **Устаревший research-контекст в продолжениях сессии.** В последующих задачах итоговый `Research Summary` повторял прежний `BUILD FAILED` по `Summarizer.add`, хотя код уже был исправлен и более поздний `mvn test` прошёл. Исторический результат нужно явно маркировать как предыдущую попытку и не выдавать его за актуальное состояние workspace.
+
+Эти замечания не блокируют приёмку Stage 4 scope extension, но должны быть закрыты и проверены в рамках Stage 6 / Gate 6.
+
+## 8. Следующие этапы
 
 | Этап | Содержание | Статус |
 |---|---|---|
 | 1 | SessionPlanState и хранение плана в ChatSession | DONE — 341 tests green |
 | 2 | Переиспользование утверждённого плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
 | 3 | Maven в PLAN/AGENT research | DONE — ручной PLAN/AGENT E2E подтверждён |
-| 4 | Динамическое расширение файлового scope с `ALLOW` | PREPARED — ожидается Maven на Java 25 |
+| 4 | Динамическое расширение файлового scope с `ALLOW` | DONE — 372 tests green; ручные allow/reject/persistence подтверждены |
 | 5 | ConsoleInput и timeout approval 10 минут | NOT STARTED |
 | 6 | Общая документация, интеграционные и ручные проверки | NOT STARTED |
 
-`pom.xml`, версия приложения и зависимости не изменялись.
+`pom.xml`, версия приложения и зависимости не изменялись. Обнаруженные замечания к агрегации validation и актуальности research summary зафиксированы выше; production-код для их исправления в рамках приёмки Stage 4 не менялся.
