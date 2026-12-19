@@ -8,7 +8,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApprovalRequestTest {
 
@@ -22,7 +22,7 @@ class ApprovalRequestTest {
     }
 
     @Test
-    void shouldCreateMavenRequestWithCommandContext() {
+    void shouldCreateMavenRequestWithCommandContextAndSideEffectWarning() {
         ApprovalRequest request = ApprovalRequest.runMaven(
                 "test",
                 "mvn -B test",
@@ -34,6 +34,9 @@ class ApprovalRequestTest {
         assertEquals("test", request.details().get("goal"));
         assertEquals("mvn -B test", request.details().get("command"));
         assertEquals("30 seconds", request.details().get("timeout"));
+        assertEquals("RUN", request.type().confirmationToken());
+        assertTrue(request.details().get("sideEffectsWarning").contains("plugins"));
+        assertTrue(request.details().get("sideEffectsWarning").contains("modify files"));
     }
 
     @Test

@@ -26,7 +26,7 @@ class WorkspaceToolRegistryFactoryTest {
     Path workspace;
 
     @Test
-    void shouldExposeOnlyReadAndGitToolsUnderPlanPolicy() {
+    void shouldExposeReadGitAndApprovedMavenToolUnderPlanPolicy() {
         WorkspaceToolRegistryFactory factory = new WorkspaceToolRegistryFactory(
                 unusedCommandExecutor(), ApprovalHandler.denyAll()
         );
@@ -36,11 +36,11 @@ class WorkspaceToolRegistryFactoryTest {
                 .stream().map(definition -> definition.function().name()).toList();
 
         assertEquals(List.of(
-                "list_directory", "read_file", "search_files", "search_in_files", "git_status", "git_diff"
+                "list_directory", "read_file", "search_files", "search_in_files", "maven", "git_status", "git_diff"
         ), planTools);
         assertFalse(planTools.contains("write_file"));
         assertFalse(planTools.contains("delete_file"));
-        assertFalse(planTools.contains("maven"));
+        assertTrue(planTools.contains("maven"));
     }
 
     @Test

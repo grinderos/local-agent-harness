@@ -6,6 +6,8 @@ import harness.application.approval.ApprovalHandler;
 import harness.application.approval.ApprovalRequest;
 import harness.application.chat.ChatService;
 import harness.application.session.ChatSession;
+import harness.application.session.PlanCommand;
+import harness.application.session.SessionPlanState;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
 import harness.application.task.PlanTaskService;
@@ -77,7 +79,7 @@ class ApplicationMessageServiceTest {
     }
 
     @Test
-    void shouldResearchWorkspaceAndBuildPlanInPlanModeWithoutApprovalOrSideEffects() throws IOException {
+    void shouldResearchWorkspaceAndBuildPlanInPlanModeWithMavenAvailableButNotInvoked() throws IOException {
         addResearchAndPlanResponses();
         ChatSession session = createSession(RunMode.PLAN);
 
@@ -89,18 +91,20 @@ class ApplicationMessageServiceTest {
         assertTrue(result.content().contains("Observed project: Maven"));
         assertTrue(result.content().contains("Use existing controller conventions"));
         assertEquals(2, updated.messages().size());
+        assertEquals(SessionPlanState.Status.DRAFT, updated.planState().status());
+        assertEquals(TASK, updated.planState().originalRequest());
         assertEquals("user", updated.messages().get(0).role());
         assertEquals("assistant", updated.messages().get(1).role());
         assertTrue(client.requests.getFirst().tools().stream()
                 .anyMatch(tool -> tool.function().name().equals("list_directory")));
         List<String> researchTools = client.requests.getFirst().tools().stream()
                 .map(tool -> tool.function().name()).toList();
+        assertTrue(researchTools.contains("maven"), "Maven must be available during PLAN research");
         assertFalse(researchTools.contains("write_file"));
         assertFalse(researchTools.contains("delete_file"));
-        assertFalse(researchTools.contains("maven"));
         assertEquals(List.of("submit_plan"), client.requests.get(2).tools().stream()
                 .map(tool -> tool.function().name()).toList());
-        assertTrue(approvalRequests.isEmpty());
+        assertTrue(approvalRequests.isEmpty(), "Maven was available but the model did not request it");
     }
 
     @Test
@@ -115,9 +119,10 @@ class ApplicationMessageServiceTest {
         assertEquals(RunMode.AGENT, result.mode());
         assertEquals(SessionMessageResult.Status.COMPLETED, result.status());
         assertTrue(result.content().contains("Workspace research"));
-        assertTrue(result.content().contains("Approved plan:"));
+        assertTrue(result.content().contains("Approved session plan:"));
         assertTrue(result.content().contains("Implemented health endpoint"));
         assertEquals(2, updated.messages().size());
+        assertEquals(SessionPlanState.Status.APPROVED, updated.planState().status());
         assertEquals(1, approvalRequests.size());
         assertEquals("EXECUTE_PLAN", approvalRequests.getFirst().type().name());
         assertEquals(4, client.requests.size());
@@ -138,8 +143,111 @@ class ApplicationMessageServiceTest {
         assertTrue(result.content().contains("Agent execution was not started"));
         assertTrue(result.content().contains("Observed project: Maven"));
         assertEquals(2, updated.messages().size());
+        assertEquals(SessionPlanState.Status.DRAFT, updated.planState().status());
         assertEquals(3, client.requests.size(), "Only research and planning requests should reach the model");
         assertEquals(1, approvalRequests.size());
+    }
+
+    @Test
+    void shouldReusePlanCreatedInPlanModeAndApproveItOnlyWhenAgentStarts() throws IOException {
+        addResearchAndPlanResponses();
+        ChatSession planSession = createSession(RunMode.PLAN);
+        ApplicationMessageService service = createService(request -> true);
+
+        service.sendMessage(planSession.id(), TASK);
+        sessionService.changeMode(planSession.id(), RunMode.AGENT);
+        client.addResponse(finalResponse("Implemented using the saved plan"));
+
+        SessionMessageResult result = service.sendMessage(planSession.id(), "Implement step one");
+
+        ChatSession updated = sessionService.getSession(planSession.id());
+        assertEquals(SessionMessageResult.Status.COMPLETED, result.status());
+        assertEquals(SessionPlanState.Status.APPROVED, updated.planState().status());
+        assertEquals(1, updated.planState().revision());
+        assertEquals(4, client.requests.size(),
+                "AGENT must reuse the PLAN draft without another research or planner request");
+        assertEquals(1, approvalRequests.size(), "The draft is approved exactly once before first execution");
+        String executionContext = client.requests.get(3).messages().getFirst().content();
+        assertTrue(executionContext.contains(TASK));
+        assertTrue(executionContext.contains("Previously completed session history"));
+        assertTrue(executionContext.contains("Implement step one"));
+    }
+
+    @Test
+    void shouldContinueApprovedPlanWithoutResearchPlannerOrAnotherPlanApproval() throws IOException {
+        addResearchAndPlanResponses();
+        client.addResponse(finalResponse("First execution completed"));
+        ChatSession session = createSession(RunMode.AGENT);
+        ApplicationMessageService service = createService(request -> true);
+
+        service.sendMessage(session.id(), "Implement the health endpoint");
+        client.addResponse(finalResponse("Follow-up completed using the same plan"));
+        SessionMessageResult followUp = service.sendMessage(session.id(), "Now verify the endpoint");
+
+        ChatSession updated = sessionService.getSession(session.id());
+        assertEquals(SessionMessageResult.Status.COMPLETED, followUp.status());
+        assertEquals(SessionPlanState.Status.APPROVED, updated.planState().status());
+        assertEquals(5, client.requests.size(),
+                "The follow-up should issue only one Agent model request");
+        assertEquals(1, approvalRequests.size(), "An approved session plan is not approved repeatedly");
+        String secondAgentContext = client.requests.get(4).messages().getFirst().content();
+        assertTrue(secondAgentContext.contains("Implement the health endpoint"));
+        assertTrue(secondAgentContext.contains("First execution completed"));
+        assertTrue(secondAgentContext.contains("Harness structured task archive"));
+        assertTrue(secondAgentContext.contains("Now verify the endpoint"));
+    }
+
+    @Test
+    void shouldKeepPreviousApprovedPlanWhenAnUpdateProposalIsRejected() throws IOException {
+        addResearchAndPlanResponses();
+        client.addResponse(finalResponse("Initial implementation completed"));
+        ChatSession session = createSession(RunMode.AGENT);
+        ApplicationMessageService service = createService(request -> approvalRequests.size() == 1);
+
+        service.sendMessage(session.id(), "Implement the original objective");
+        SessionPlanState approvedBeforeUpdate = sessionService.getSession(session.id()).planState();
+        assertEquals(SessionPlanState.Status.APPROVED, approvedBeforeUpdate.status());
+
+        client.addResponse(toolCallResponse("list_directory", Map.of("path", ".")));
+        client.addResponse(finalResponse("Updated research for the revised plan"));
+        client.addResponse(planResponse("Revised implementation approach"));
+        service.queuePlanCommand(session.id(), PlanCommand.UPDATE);
+
+        SessionMessageResult result = service.sendMessage(session.id(), "Include the missing integration test");
+
+        ChatSession updated = sessionService.getSession(session.id());
+        assertEquals(SessionMessageResult.Status.PLAN_REJECTED, result.status());
+        assertEquals(2, approvalRequests.size());
+        assertEquals(7, client.requests.size(), "A declined update must not start Agent execution");
+        assertEquals(SessionPlanState.Status.APPROVED, updated.planState().status());
+        assertEquals(approvedBeforeUpdate.revision(), updated.planState().revision());
+        assertEquals(approvedBeforeUpdate.plan(), updated.planState().plan());
+        assertEquals(approvedBeforeUpdate.originalRequest(), updated.planState().originalRequest());
+        assertTrue(result.content().contains("previous approved session plan remains active"));
+    }
+
+    @Test
+    void shouldRejectUpdateCommandWhenSessionHasNoPlan() {
+        ChatSession session = createSession(RunMode.AGENT);
+        ApplicationMessageService service = createService(request -> true);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.queuePlanCommand(session.id(), PlanCommand.UPDATE));
+    }
+
+    @Test
+    void shouldRejectPlanCommandsInChatModeAndDuplicateQueuedCommands() {
+        ChatSession chatSession = createSession(RunMode.CHAT);
+        ApplicationMessageService service = createService(request -> true);
+        assertThrows(IllegalStateException.class,
+                () -> service.queuePlanCommand(chatSession.id(), PlanCommand.NEW));
+
+        ChatSession planSession = createSession(RunMode.PLAN);
+        service.queuePlanCommand(planSession.id(), PlanCommand.NEW);
+        assertThrows(IllegalStateException.class,
+                () -> service.queuePlanCommand(planSession.id(), PlanCommand.UPDATE));
+        assertTrue(service.clearQueuedPlanCommand(planSession.id()));
+        assertFalse(service.clearQueuedPlanCommand(planSession.id()));
     }
 
     @Test

@@ -24,7 +24,8 @@ public final class ToolPolicy {
             case CHAT -> new ToolPolicy(mode, Set.of());
             case PLAN -> new ToolPolicy(mode, Set.of(
                     ToolCapability.READ_WORKSPACE,
-                    ToolCapability.READ_GIT
+                    ToolCapability.READ_GIT,
+                    ToolCapability.RUN_BUILD
             ));
             case AGENT -> new ToolPolicy(mode, EnumSet.allOf(ToolCapability.class));
         };

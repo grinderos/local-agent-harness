@@ -1,17 +1,22 @@
 package harness.application.task;
 
 import harness.agent.budget.TaskBudget;
-import harness.agent.event.AgentExecutionListener;
 import harness.agent.context.ContextManager;
+import harness.agent.context.ConversationCompactor;
+import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
 import harness.agent.planning.TaskPlanner;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.session.ChatSession;
+import harness.application.session.PlanCommand;
+import harness.application.session.SessionPlanState;
 import harness.config.ModelSettings;
 import harness.config.RunMode;
+import harness.model.ChatMessage;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -82,6 +87,22 @@ public final class PlanTaskService {
             WorkspaceResearchResult research,
             TaskBudget taskBudget
     ) throws IOException {
+        return createPlan(session, userTask, research, List.of(), null, null, taskBudget);
+    }
+
+    /**
+     * Creates a plan with session history and any existing plan revision as explicit planning context.
+     * The current request is supplied separately and remains the primary task instruction.
+     */
+    public AgentPlan createPlan(
+            ChatSession session,
+            String userTask,
+            WorkspaceResearchResult research,
+            List<ChatMessage> sessionHistory,
+            SessionPlanState previousPlan,
+            PlanCommand command,
+            TaskBudget taskBudget
+    ) throws IOException {
         Objects.requireNonNull(session, "Session must not be null");
         Objects.requireNonNull(taskBudget, "Task budget must not be null");
         if (session.mode() != RunMode.PLAN && session.mode() != RunMode.AGENT) {
@@ -92,17 +113,123 @@ public final class PlanTaskService {
             throw new IllegalArgumentException("User task must not be empty");
         }
 
-        ChatClient client = clients.computeIfAbsent(
-                session.modelSettings(),
-                settings -> Objects.requireNonNull(
-                        chatClientProvider.getClient(settings),
+        ChatClient client = getClient(session.modelSettings());
+        taskBudget.checkTimeLimit("plan creation");
+        String planningContext = buildPlanningContext(
+                sessionHistory == null ? List.of() : sessionHistory,
+                previousPlan,
+                command,
+                client,
+                taskBudget
+        );
+        AgentPlan plan = new TaskPlanner(client, client.model(), contextManager, taskBudget)
+                .createPlan(userTask, research.summary(), planningContext);
+        taskBudget.checkTimeLimit("plan creation result");
+        return plan;
+    }
+
+    /**
+     * Returns compacted chronological history for inclusion in an Agent's pinned initial task message.
+     * The caller remains responsible for preserving the session objective and current request separately.
+     */
+    public String renderSessionHistory(
+            ChatSession session,
+            List<ChatMessage> sessionHistory,
+            TaskBudget taskBudget
+    ) throws IOException {
+        Objects.requireNonNull(session, "Session must not be null");
+        Objects.requireNonNull(sessionHistory, "Session history must not be null");
+        Objects.requireNonNull(taskBudget, "Task budget must not be null");
+        if (sessionHistory.isEmpty()) {
+            return "No earlier session messages.";
+        }
+
+        ChatClient client = getClient(session.modelSettings());
+        List<ChatMessage> compacted = compactHistory(sessionHistory, client, taskBudget);
+        StringBuilder text = new StringBuilder();
+        for (ChatMessage message : compacted) {
+            if (message == null || message.content() == null || message.content().isBlank()) {
+                continue;
+            }
+            text.append('[').append(message.role()).append("] ")
+                    .append(message.content()).append("\n\n");
+        }
+        return text.isEmpty() ? "No earlier session messages." : text.toString().trim();
+    }
+
+    private String buildPlanningContext(
+            List<ChatMessage> sessionHistory,
+            SessionPlanState previousPlan,
+            PlanCommand command,
+            ChatClient client,
+            TaskBudget taskBudget
+    ) throws IOException {
+        StringBuilder context = new StringBuilder();
+        String directive = command == PlanCommand.UPDATE ? "UPDATE_CURRENT_PLAN"
+                : command == PlanCommand.NEW ? "CREATE_NEW_PLAN"
+                : previousPlan == null ? "CREATE_INITIAL_PLAN" : "CREATE_NEW_PLAN";
+        context.append("Planning directive: ").append(directive).append(".\n");
+
+        if (command == PlanCommand.UPDATE && previousPlan != null) {
+            context.append("Original session request (preserve as the objective):\n")
+                    .append(previousPlan.originalRequest()).append("\n\n")
+                    .append("Current plan revision to update:\n")
+                    .append(previousPlan.plan().toPromptText()).append("\n\n");
+            if (previousPlan.hasApprovedRevision()) {
+                context.append("Previously approved revision (remains active unless the new revision is approved):\n")
+                        .append(previousPlan.activePlan().toPromptText()).append("\n\n");
+            }
+        } else if (command == PlanCommand.NEW && previousPlan != null) {
+            context.append("A new plan objective is being started. Use the complete session history below for context; do not assume the previous plan remains the goal.\n\n");
+        } else if (previousPlan != null) {
+            context.append("Previous session plan for context:\n")
+                    .append(previousPlan.plan().toPromptText()).append("\n\n");
+        }
+
+        context.append("Chronological session history (reference context; preserve user decisions and prior outcomes):\n");
+        List<ChatMessage> compacted = compactHistory(sessionHistory, client, taskBudget);
+        for (ChatMessage message : compacted) {
+            if (message == null || message.content() == null || message.content().isBlank()) {
+                continue;
+            }
+            context.append('[').append(message.role()).append("] ")
+                    .append(message.content()).append("\n\n");
+        }
+        context.append("The latest user request is supplied separately and is the primary instruction for this plan.");
+        return context.toString();
+    }
+
+    private List<ChatMessage> compactHistory(
+            List<ChatMessage> history,
+            ChatClient client,
+            TaskBudget taskBudget
+    ) throws IOException {
+        taskBudget.checkTimeLimit("session history compaction");
+        ChatClient cancellableClient = new ChatClient() {
+            @Override
+            public String model() {
+                return client.model();
+            }
+
+            @Override
+            public harness.model.ChatResponse chat(harness.model.ChatRequest request) throws IOException {
+                return client.chat(request, taskBudget.cancellationToken());
+            }
+        };
+        int historyBudget = Math.max(256, contextManager.maxRequestContextChars() / 4);
+        List<ChatMessage> result = new ConversationCompactor(contextManager)
+                .compactSessionTranscript(history, cancellableClient, client.model(), historyBudget);
+        taskBudget.checkTimeLimit("session history compaction result");
+        return result;
+    }
+
+    private ChatClient getClient(ModelSettings settings) {
+        return clients.computeIfAbsent(
+                settings,
+                modelSettings -> Objects.requireNonNull(
+                        chatClientProvider.getClient(modelSettings),
                         "Chat client provider returned null"
                 )
         );
-        taskBudget.checkTimeLimit("plan creation");
-        AgentPlan plan = new TaskPlanner(client, client.model(), contextManager, taskBudget)
-                .createPlan(userTask, research.summary());
-        taskBudget.checkTimeLimit("plan creation result");
-        return plan;
     }
 }

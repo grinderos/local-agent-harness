@@ -14,6 +14,9 @@ public record ApprovalRequest(
         Map<String, String> details
 ) {
 
+    private static final String MAVEN_SIDE_EFFECT_WARNING = "Maven plugins and project build code may execute "
+            + "arbitrary project logic and create or modify files inside the workspace (for example target/).";
+
     public ApprovalRequest {
         Objects.requireNonNull(type, "Approval type must not be null");
         if (summary == null || summary.isBlank()) {
@@ -53,12 +56,13 @@ public record ApprovalRequest(
 
         return new ApprovalRequest(
                 ApprovalType.RUN_MAVEN,
-                "Run a Maven build in the workspace",
+                "Run a Maven build; build plugins may execute project code and modify workspace files",
                 Map.of(
                         "goal", goal,
                         "command", command,
                         "workingDirectory", workingDirectory.toString(),
-                        "timeout", timeout.toSeconds() + " seconds"
+                        "timeout", timeout.toSeconds() + " seconds",
+                        "sideEffectsWarning", MAVEN_SIDE_EFFECT_WARNING
                 )
         );
     }

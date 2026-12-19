@@ -3,6 +3,7 @@ package harness.console;
 import harness.application.message.ApplicationMessageService;
 import harness.application.message.SessionMessageResult;
 import harness.application.session.ChatSession;
+import harness.application.session.PlanCommand;
 import harness.application.session.SessionService;
 import harness.application.task.TaskExecutionReport;
 import harness.application.task.TaskSnapshot;
@@ -36,6 +37,7 @@ public final class ConsoleApplication {
               /repo <directory>              Change the active workspace
               /model                        Show active model settings
               /model <provider> [model-id]   Change provider and optionally model
+              /plan <new|update>             Apply a plan command to the next /send message
               /send                         Enter multi-line message mode; finish with /end
               /exit                         Exit the application
 
@@ -43,8 +45,8 @@ public final class ConsoleApplication {
             Plain text entered at the main prompt is not sent; use /send to start a message.
             When pasting, include a line break after /end; otherwise press Enter to complete that delimiter line.
             CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
-            and creates a plan without modifying files or running builds. AGENT researches the workspace,
-            asks for plan approval, and only then starts implementation with the permitted tools.
+            and creates a draft plan without modifying files. AGENT asks for approval before first execution,
+            then continues using the approved session plan. Use /plan new or /plan update to propose a revision.
             """;
 
     private final Scanner input;
@@ -121,6 +123,7 @@ public final class ConsoleApplication {
                 case "use" -> switchSession(arguments);
                 case "repo" -> changeWorkspace(arguments);
                 case "model" -> changeModel(arguments);
+                case "plan" -> queuePlanCommand(arguments);
                 case "send" -> sendMultilineMessage(arguments);
                 case "exit", "quit" -> {
                     exit(arguments);
@@ -172,6 +175,7 @@ public final class ConsoleApplication {
     private void createSession(String arguments) {
         RunMode mode = arguments.isBlank() ? RunMode.CHAT : RunMode.from(arguments);
         ChatSession current = activeSession();
+        messageService.clearQueuedPlanCommand(current.id());
         ChatSession created = sessionService.createSession(mode, current.workspace(), current.modelSettings());
         activeSessionId = created.id();
         output.println("Created " + mode + " session: " + created.id());
@@ -182,6 +186,9 @@ public final class ConsoleApplication {
             throw new IllegalArgumentException("Usage: /mode <chat|plan|agent>");
         }
         RunMode mode = RunMode.from(arguments);
+        if (activeSession().mode() != mode) {
+            messageService.clearQueuedPlanCommand(activeSessionId);
+        }
         ChatSession updated = sessionService.changeMode(activeSessionId, mode);
         output.println("Session mode changed to: " + updated.mode());
     }
@@ -215,6 +222,9 @@ public final class ConsoleApplication {
         }
 
         ChatSession selected = sessionService.getSession(sessionId);
+        if (!selected.id().equals(activeSessionId)) {
+            messageService.clearQueuedPlanCommand(activeSessionId);
+        }
         activeSessionId = selected.id();
         output.println("Active session: " + selected.id());
     }
@@ -231,6 +241,9 @@ public final class ConsoleApplication {
             throw new IllegalArgumentException("Workspace directory does not exist: " + workspace);
         }
 
+        if (!current.workspace().equals(workspace)) {
+            messageService.clearQueuedPlanCommand(activeSessionId);
+        }
         ChatSession updated = sessionService.changeWorkspace(activeSessionId, workspace);
         output.println("Workspace changed to: " + updated.workspace());
     }
@@ -263,6 +276,16 @@ public final class ConsoleApplication {
         output.println("Credentials are read from environment variable: "
                 + (updatedSettings.apiKeyEnvironmentVariable() == null
                 ? "not required/configured" : updatedSettings.apiKeyEnvironmentVariable()));
+    }
+
+    private void queuePlanCommand(String arguments) {
+        PlanCommand command = switch (arguments.toLowerCase(java.util.Locale.ROOT)) {
+            case "new" -> PlanCommand.NEW;
+            case "update" -> PlanCommand.UPDATE;
+            default -> throw new IllegalArgumentException("Usage: /plan <new|update>");
+        };
+        messageService.queuePlanCommand(activeSessionId, command);
+        output.println("Plan command queued for the next /send message: " + command.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private void exit(String arguments) {

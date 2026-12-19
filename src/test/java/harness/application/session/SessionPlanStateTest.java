@@ -8,6 +8,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,6 +29,7 @@ class SessionPlanStateTest {
         assertFalse(state.isApproved());
         assertEquals(List.of("src/main/java/demo/Calculator.java"), state.plan().allowedFileChanges());
         assertEquals(RESEARCH_TOOLS, state.researchToolNames());
+        assertNull(state.activePlan());
     }
 
     @Test
@@ -41,11 +44,13 @@ class SessionPlanStateTest {
         assertEquals(draft.revision(), approved.revision());
         assertEquals(draft.plan(), approved.plan());
         assertEquals(draft.originalRequest(), approved.originalRequest());
-        assertTrue(approved.approve() == approved, "Approving an already approved plan must be idempotent");
+        assertEquals(draft.plan(), approved.activePlan());
+        assertTrue(approved.hasApprovedRevision());
+        assertSame(approved, approved.approve(), "Approving an already approved plan must be idempotent");
     }
 
     @Test
-    void shouldCreateANewDraftRevisionAndRetainTheOriginalRequest() {
+    void shouldCreateANewDraftRevisionAndRetainTheOriginalRequestAndApprovedSnapshot() {
         SessionPlanState approved = SessionPlanState.draft(
                 "Fix Calculator", plan("src/main/java/demo/Calculator.java"), RESEARCH, RESEARCH_TOOLS).approve();
 
@@ -60,6 +65,59 @@ class SessionPlanStateTest {
         assertFalse(revised.isApproved());
         assertEquals(2, revised.plan().allowedFileChanges().size());
         assertTrue(revised.scopeExtensions().isEmpty());
+        assertEquals(approved.plan(), revised.activePlan());
+        assertEquals(approved.revision(), revised.approvedRevision().revision());
+    }
+
+    @Test
+    void shouldRestoreThePreviousApprovedRevisionWhenUpdatedDraftIsRejected() {
+        SessionPlanState approved = SessionPlanState.draft(
+                "Fix Calculator", plan("src/main/java/demo/Calculator.java"), RESEARCH, RESEARCH_TOOLS).approve();
+        SessionPlanState revised = approved.reviseDraft(
+                plan("src/main/java/demo/Calculator.java", "src/test/java/demo/CalculatorTest.java"),
+                "Revised research summary.", List.of("read_file"));
+
+        SessionPlanState restored = revised.rejectDraft();
+
+        assertEquals(SessionPlanState.Status.APPROVED, restored.status());
+        assertEquals(approved.originalRequest(), restored.originalRequest());
+        assertEquals(approved.plan(), restored.plan());
+        assertEquals(approved.revision(), restored.revision());
+        assertEquals(approved.researchSummary(), restored.researchSummary());
+        assertEquals(approved.scopeExtensions(), restored.scopeExtensions());
+        assertTrue(restored.isApproved());
+    }
+
+    @Test
+    void shouldKeepTheInitialDraftWhenThereIsNoPreviouslyApprovedRevision() {
+        SessionPlanState draft = SessionPlanState.draft(
+                "Initial objective", plan("src/main/java/demo/Calculator.java"), RESEARCH, RESEARCH_TOOLS);
+        SessionPlanState newDraft = draft.newDraft(
+                "New objective", plan("src/main/java/demo/NewFeature.java"), RESEARCH, RESEARCH_TOOLS);
+
+        SessionPlanState afterRejection = newDraft.rejectDraft();
+
+        assertSame(newDraft, afterRejection);
+        assertEquals("New objective", afterRejection.originalRequest());
+        assertFalse(afterRejection.isApproved());
+    }
+
+    @Test
+    void shouldCreateNewObjectiveWhilePreservingPreviousApprovedRevisionUntilAcceptance() {
+        SessionPlanState approved = SessionPlanState.draft(
+                "Old objective", plan("src/main/java/demo/OldFeature.java"), RESEARCH, RESEARCH_TOOLS).approve();
+
+        SessionPlanState proposal = approved.newDraft(
+                "New objective", plan("src/main/java/demo/NewFeature.java"),
+                "Research for the new objective.", List.of("list_directory"));
+
+        assertEquals("New objective", proposal.originalRequest());
+        assertEquals(approved.revision() + 1, proposal.revision());
+        assertEquals(approved.plan(), proposal.activePlan());
+        assertEquals("Old objective", proposal.activeOriginalRequest());
+        assertEquals(SessionPlanState.Status.APPROVED, proposal.approve().status());
+        assertEquals("New objective", proposal.approve().activeOriginalRequest());
+        assertEquals(approved.plan(), proposal.rejectDraft().plan());
     }
 
     @Test
@@ -79,6 +137,7 @@ class SessionPlanStateTest {
                 extended.scopeExtensions().getFirst().reason());
         assertTrue(extended.isApproved());
         assertEquals(approved.revision(), extended.revision());
+        assertEquals(extended.plan(), extended.activePlan());
     }
 
     @Test

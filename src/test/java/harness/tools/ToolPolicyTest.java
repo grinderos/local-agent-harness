@@ -18,14 +18,14 @@ class ToolPolicyTest {
     }
 
     @Test
-    void planMustAllowOnlyReadCapabilities() {
+    void planMustAllowWorkspaceReadGitAndExplicitlyApprovedBuildButNotWrites() {
         ToolPolicy policy = ToolPolicy.forMode(RunMode.PLAN);
 
         assertTrue(policy.allows(ToolCapability.READ_WORKSPACE));
         assertTrue(policy.allows(ToolCapability.READ_GIT));
+        assertTrue(policy.allows(ToolCapability.RUN_BUILD));
         assertFalse(policy.allows(ToolCapability.WRITE_WORKSPACE));
         assertFalse(policy.allows(ToolCapability.DELETE_WORKSPACE));
-        assertFalse(policy.allows(ToolCapability.RUN_BUILD));
     }
 
     @Test

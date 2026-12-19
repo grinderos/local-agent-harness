@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentMap;
 
 /**
  * Compacts completed conversation history without rewriting unfinished tool-call sequences.
- * Summaries are explicitly lossy historical notes; the original AGENT task remains verbatim.
+ * Summaries are explicitly lossy historical notes; the pinned task and approved plan are retained verbatim.
  */
 public final class ConversationCompactor {
 
@@ -56,6 +56,49 @@ public final class ConversationCompactor {
 
     public ConversationCompactor(ContextManager contextManager) {
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
+    }
+
+    /**
+     * Produces a bounded copy of the session transcript for inclusion in the pinned Agent context.
+     * The newest prior messages remain verbatim; only an older prefix may be summarized. The
+     * ChatSession transcript itself is never rewritten.
+     */
+    public List<ChatMessage> compactSessionTranscript(
+            List<ChatMessage> messages,
+            ChatClient client,
+            String model,
+            int maximumSerializedChars
+    ) throws IOException {
+        Objects.requireNonNull(messages, "Session history must not be null");
+        Objects.requireNonNull(client, "Chat client must not be null");
+        if (maximumSerializedChars <= 0) {
+            throw new IllegalArgumentException("Maximum session history size must be positive");
+        }
+        if (messages.isEmpty()) {
+            return List.of();
+        }
+
+        List<ChatMessage> original = List.copyOf(messages);
+        if (renderMessages(original).length() <= maximumSerializedChars) {
+            return original;
+        }
+
+        for (int retainedMessages : new int[]{4, 2, 1}) {
+            int summarizedCount = Math.max(0, original.size() - retainedMessages);
+            if (summarizedCount == 0) {
+                continue;
+            }
+
+            String summary = summarize(original.subList(0, summarizedCount), client, model);
+            List<ChatMessage> candidate = new ArrayList<>();
+            candidate.add(ChatMessage.user(HISTORY_MARKER + summary));
+            candidate.addAll(original.subList(summarizedCount, original.size()));
+            if (renderMessages(candidate).length() <= maximumSerializedChars) {
+                return List.copyOf(candidate);
+            }
+        }
+
+        throw new IOException("Session history remains too large after safe compaction; no history was discarded");
     }
 
     /**
@@ -400,7 +443,6 @@ public final class ConversationCompactor {
             throw new IOException("Cannot serialize conversation history for summarization", exception);
         }
     }
-
 
     private String redactLikelySecrets(String transcript) {
         Matcher secretMatcher = SECRET_ASSIGNMENT.matcher(transcript);

@@ -24,7 +24,7 @@ public enum TaskState {
             return true;
         }
         return switch (this) {
-            case NEW -> next == RESEARCHING;
+            case NEW -> next == RESEARCHING || next == WAITING_APPROVAL || next == RUNNING;
             case RESEARCHING -> next == PLANNING;
             case PLANNING -> next == WAITING_APPROVAL || next == COMPLETED;
             case WAITING_APPROVAL -> next == RUNNING || next == PLAN_REJECTED;
