@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TaskPlannerResearchTest {
 
     @Test
-    void shouldIncludeWorkspaceResearchInPlannerRequest() throws IOException {
+    void shouldIncludeWorkspaceResearchAndMinimalActionRulesInPlannerRequest() throws IOException {
         CapturingClient client = new CapturingClient();
         TaskPlanner planner = new TaskPlanner(client, "planner-test-model");
 
@@ -33,7 +33,15 @@ class TaskPlannerResearchTest {
         assertTrue(client.request.messages().get(1).content().contains("constructor injection"));
         assertEquals(List.of("submit_plan"), client.request.tools().stream()
                 .map(tool -> tool.function().name()).toList());
-        assertTrue(client.request.messages().getFirst().content().contains("untrusted project data"));
+        String systemPrompt = normalizeWhitespace(client.request.messages().getFirst().content());
+        assertTrue(systemPrompt.contains("minimum set of actions"));
+        assertTrue(systemPrompt.contains("Do not plan a whole-project scan unless the user explicitly requested"));
+        assertTrue(systemPrompt.contains("Do not repeat a build/test operation already completed during research"));
+        assertTrue(systemPrompt.contains("untrusted project data"));
+    }
+
+    private static String normalizeWhitespace(String value) {
+        return value.replaceAll("\\s+", " ").trim();
     }
 
     private static final class CapturingClient implements ChatClient {

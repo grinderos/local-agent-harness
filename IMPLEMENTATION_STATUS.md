@@ -2,7 +2,7 @@
 
 **Последнее обновление:** 2026-12-19  
 **Рабочая ветка:** `feature/console-upgrade`  
-**Базовый HEAD для Stage 5:** `dc9eb496e6ef1ac916686d3eb244bb1352a6ab84`  
+**HEAD перед текущей доработкой research efficiency:** `dc20085dbf209c5c193be19d5293a75102ced47b`  
 **Версия проекта:** `1.8.2`  
 **Java release:** `25`  
 **Build tool:** Maven 3.9.6  
@@ -42,7 +42,8 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит закр�
 | Session Plan Stage 2 | DONE | 354 tests, 0 failures, 0 errors, 1 skipped |
 | Session Plan Stage 3 — Maven in PLAN/AGENT research | DONE | Пользователь подтвердил hotfix и ручной PLAN/AGENT Maven E2E; точный полный suite count не сообщён |
 | Session Plan Stage 4 — dynamic approved file-scope extension | DONE | 372 tests, 0 failures, 0 errors, 1 skipped; ручной E2E allow/reject/persistence подтверждён |
-| Console Upgrade Stage 5 — ConsoleInput / approval timeout | PREPARED | Код и тесты подготовлены; локальный Maven на JDK 25 ещё не запускался |
+| Console Upgrade Stage 5 — ConsoleInput / approval timeout | MAVEN PASSED; MANUAL PENDING | Пользователь подтвердил 379 tests, 0 failures/errors, 1 skipped; ручной E2E с timeout и сохранением следующей строки не предоставлен |
+| Research efficiency refinement | HOTFIX PREPARED; LAST MAVEN FAILED | Пользовательский прогон: 382 tests, 4 failures, 0 errors, 1 skipped; исправления подготовлены, повторный Maven ещё не подтверждён |
 | Gate 6 — readiness | NOT PASSED | Нужны исправления отчётности/research summary, ручная проверка timeout и полный Gate checklist |
 
 ## 2. Согласованный scope Session Plan
@@ -53,6 +54,7 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит закр�
 4. Maven разрешается в PLAN/AGENT во время исследования, но каждый запуск требует `RUN`.
 5. Дополнительные файлы разрешаются только отдельным запросом Agent и подтверждением `ALLOW`; общий лимит scope — 32 файла.
 6. Approval timeout — 10 минут; ввод читается через единый `ConsoleInput` без потери строк после timeout.
+7. Исследование, планирование и выполнение должны выбирать минимальный набор действий, достаточный для запроса пользователя. Полный scan выполняется только по явной просьбе; известные пути читаются напрямую; дополнительные файлы читаются по конкретной необходимости.
 
 Полная спецификация: `SESSION_PLAN_FEATURE_PLAN.md`. Нормативные уточнения к общей дорожной карте: `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE4_ADDENDUM.md` и `DEVELOPMENT_PLAN_STAGE5_ADDENDUM.md`.
 
@@ -125,23 +127,46 @@ BUILD SUCCESS
 
 ## 8. Stage 5 — единый ConsoleInput и timeout approval
 
-**Статус: PREPARED — ожидается проверка пользователя на JDK 25.**
+**Статус: MAVEN PASSED; MANUAL PENDING.**
 
-Подготовлены изменения:
+Подготовлены и применены изменения:
 
-- Добавлен `ConsoleInput` — единственный владелец чтения физических строк. Один daemon reader читает `Reader`/`System.in` и помещает события строк в FIFO-очередь.
-- `ConsoleApplication` и `ConsoleApprovalHandler` получают строки только через один экземпляр `ConsoleInput`. `Main` создаёт этот экземпляр и передаёт обоим frontend-компонентам.
+- Добавлен `ConsoleInput` — единственный владелец чтения физических строк. Один daemon reader читает `System.in` и помещает события строк в FIFO-очередь.
+- `ConsoleApplication` и `ConsoleApprovalHandler` получают строки только через один экземпляр `ConsoleInput`. `Main` создаёт этот экземпляр и передаёт обоим Console-компонентам.
 - Approval-чтение приостанавливает выдачу строк ожидающему обычному REPL-чтению, получает следующую строку из общей очереди и имеет отдельный deadline.
 - По умолчанию подтверждение ожидается 10 минут. По timeout операция отклоняется. Строка, поступившая после deadline, не потребляется approval handler и остаётся доступной обычному REPL.
 - Approval-чтение поддерживает `CancellationToken`; отмена пробуждает ожидание. `TaskBudgetApprovalHandler` продолжает приостанавливать активное время задачи на период человеческого решения.
 - Добавлены тесты FIFO/разделения normal и approval input, приоритета approval над уже ожидающим REPL, сохранения следующей строки после timeout, rejection по timeout и пробуждения по cancellation.
-- Старые конструкторы с `Scanner` оставлены как deprecated compatibility overloads; они маршрутизируются через общий `ConsoleInput`. Production bootstrap использует только `ConsoleInput(System.in)`.
+- Старые конструкторы с `Scanner` оставлены как deprecated compatibility overloads; production bootstrap использует только `ConsoleInput(System.in)`.
 
-Предварительная оценка полного suite — **379 тестов** (372 подтверждённых после Stage 4 плюс 7 новых test methods). Это прогноз, не результат Maven. Полный проект Maven/Java 25 и Windows runtime в текущей среде не запускались. Не менять статус на DONE до подтверждения пользователя.
+Подтверждённый результат пользователя на Java 25:
 
-Stage 5 не реализует отправку новых инструкций в уже работающий Agent. Task steering потребует отдельного асинхронного API, task-scoped inbox и безопасной вставки новой user message между завершёнными LLM/tool-call циклами. Текущая консоль остаётся последовательной; GUI сможет получить такой сценарий позднее через отдельный Application Layer contract.
+```text
+Tests run: 379, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
 
-## 9. Следующие этапы
+Ручная проверка полного 10-минутного timeout и сохранения следующей строки пока не подтверждена; это остаётся условием закрытия Stage 5.
+
+## 9. Research efficiency refinement
+
+**Статус: HOTFIX PREPARED — последний Maven suite завершился с 4 failures; исправления подготовлены, повторный прогон не подтверждён.**
+
+Причина замечания: research phase запускалась до Planner, а первоначальный prompt предлагал начинать с directory structure. Дополнительно `WorkspaceResearchService` требовал хотя бы один file read/search tool даже для задачи, где пользователь просил только выполнить Maven и сообщить результат.
+
+Подготовленные изменения:
+
+- `WorkspaceResearchService`: новая минимальная стратегия. Явно запрошенный Maven/test/compile/package должен быть первым tool call. Для диагностики после Maven читаются только failing test и связанный source; при явно названном пути он читается напрямую; полный scan — только по прямому запросу.
+- Условие research evidence расширено: достаточно успешного релевантного workspace tool (`list_directory`, `read_file`, search, Git status/diff или Maven). Поэтому Maven-only verification не вынуждает модель читать несвязанные файлы.
+- `TaskPlanner`: не добавляет широкое исследование, speculative refactoring или повтор уже выполненных проверок; дополнительная inspection должна быть узкой и обоснованной.
+- `AgentTaskServiceFactory`: execution Agent получает инструкции переиспользовать research, читать только необходимые файлы и не сканировать проект по умолчанию.
+- Добавлены три новых тестовых метода: Maven-only research, прямое чтение указанного файла без directory listing и проверка минимальной стратегии execution prompt. `TaskPlannerResearchTest` усилен проверками системного prompt.
+
+Первый пользовательский прогон: **382 tests, 4 failures, 0 errors, 1 skipped**. Три падения оказались чувствительны к переводам строк в Java text blocks; проверки исправлены нормализацией whitespace. Четвёртое выявило дефект учёта: отклонённый пользователем Maven возвращался из `MavenTool` как обычный результат и ошибочно попадал в `executedToolNames`. Теперь отказ подтверждения представлен отдельным `ToolExecutionRejectedException`, который `Agent` передаёт модели как штатный отказ и не учитывает как выполненный tool. Существующий integration test проверяет, что после отказа в списке остаётся только реально выполненный `list_directory`.
+
+После hotfix ожидается тот же suite: **382 теста** (379 подтверждённых ранее + 3 новых метода), 0 failures/errors и прежний 1 skipped. Это ожидание, не результат Maven.
+
+## 10. Следующие этапы
 
 | Этап | Содержание | Статус |
 |---|---|---|
@@ -149,7 +174,7 @@ Stage 5 не реализует отправку новых инструкций
 | Session Plan 2 | Переиспользование утверждённого плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
 | Session Plan 3 | Maven в PLAN/AGENT research | DONE — ручной PLAN/AGENT E2E подтверждён |
 | Session Plan 4 | Динамическое расширение файлового scope с `ALLOW` | DONE — 372 tests green; ручные allow/reject/persistence подтверждены |
-| Console Upgrade 5 | ConsoleInput и timeout approval 10 минут | PREPARED — ждём Maven и ручную проверку |
+| Console Upgrade 5 | ConsoleInput, approval timeout 10 минут, минимально необходимое исследование | ConsoleInput: 379 tests green; research refinement: hotfix prepared after a 382-test run with 4 failures; manual timeout E2E pending |
 | Gate 6 | Исправления отчётности/research summary, документация, интеграционные и ручные проверки | NOT STARTED |
 
-`pom.xml`, версия приложения и зависимости не изменялись. Полный Maven suite Stage 5 ещё не запускался.
+`pom.xml`, версия приложения и зависимости не изменялись. Первый полный Maven suite для research-efficiency refinement запускался пользователем (382 tests, 4 failures); повторный прогон после hotfix ещё не предоставлен. Полный Gate 6 остаётся `NOT PASSED`.

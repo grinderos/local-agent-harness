@@ -15,6 +15,7 @@ import harness.model.ChatResponse;
 import harness.model.FunctionCall;
 import harness.model.ToolCall;
 import harness.model.ToolDefinition;
+import harness.tools.ToolExecutionRejectedException;
 import harness.tools.ToolPolicy;
 import harness.tools.ToolRegistry;
 
@@ -202,7 +203,7 @@ public class Agent {
             for (ToolCall toolCall : toolCalls) {
                 taskBudget.checkTimeLimit("Agent tool dispatch");
                 ToolExecution execution = executeToolCall(toolCall, iteration);
-                if (execution.dispatchedSuccessfully()) {
+                if (execution.operationExecuted()) {
                     executedToolNames.add(toolCall.function().name());
                 }
                 messages.add(ChatMessage.tool(toolCall.function().name(), toolCall.id(), execution.result()));
@@ -237,14 +238,24 @@ public class Agent {
             return new ToolExecution(result, true);
         } catch (TaskCancelledException exception) {
             throw exception;
+        } catch (ToolExecutionRejectedException exception) {
+            String result = contextManager.limitToolResult(exception.getMessage());
+            // Approval rejection is a handled tool outcome, not an execution failure. Keep the
+            // structured event successful so TaskExecutionRecorder and the console can classify
+            // it as APPROVAL_REJECTED, but do not count the underlying operation as executed.
+            publish(new AgentExecutionEvent(
+                    sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations, toolCall.id(),
+                    function.name(), summary, arguments, result, true, Instant.now())
+            );
+            return new ToolExecution(result, false);
         } catch (RuntimeException exception) {
             String errorMessage = exception.getMessage() != null
                     ? exception.getMessage() : exception.getClass().getSimpleName();
             String result = contextManager.limitToolResult("Tool execution failed: " + errorMessage);
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations,
-                    toolCall.id(), function.name(), summary, arguments, result, false, Instant.now())
-            );
+                    toolCall.id(), function.name(), summary, arguments, result, false, Instant.now()
+            ));
             return new ToolExecution(result, false);
         }
     }
@@ -307,6 +318,6 @@ public class Agent {
         return value instanceof String text ? text.length() : 0;
     }
 
-    private record ToolExecution(String result, boolean dispatchedSuccessfully) {
+    private record ToolExecution(String result, boolean operationExecuted) {
     }
 }

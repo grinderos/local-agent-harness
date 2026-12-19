@@ -1,14 +1,13 @@
-# Addendum — Stage 5: единый ConsoleInput и Approval timeout
+# Addendum — Stage 5: ConsoleInput, Approval timeout и минимально необходимое исследование
 
 **Рабочая ветка:** `feature/console-upgrade`  
-**Базовый HEAD:** `dc9eb496e6ef1ac916686d3eb244bb1352a6ab84`  
-**Статус реализации:** PREPARED — ожидается Maven/JDK 25 и ручная проверка пользователя.
+**HEAD перед текущей доработкой:** `dc20085dbf209c5c193be19d5293a75102ced47b`  
+**Java release:** `25`  
+**Подтверждённый Maven suite до текущей research-efficiency доработки:** 379 tests, 0 failures, 0 errors, 1 skipped, `BUILD SUCCESS`.
 
-## 1. Цель
+## 1. ConsoleInput — подтверждённая часть Stage 5
 
-Устранить независимое чтение одного stdin несколькими Console-компонентами и обеспечить конечное ожидание пользовательского approval. Timeout не должен оставлять второй активный reader, который впоследствии перехватит строку REPL.
-
-## 2. Архитектурное решение
+Цель — устранить независимое чтение одного stdin несколькими Console-компонентами и обеспечить конечное ожидание пользовательского approval. Timeout не должен оставлять второй активный reader, который впоследствии перехватит строку REPL.
 
 `ConsoleInput` — единственный владелец физического чтения:
 
@@ -16,59 +15,54 @@
 2. Один выделенный daemon reader читает строки и складывает события в общую FIFO-очередь.
 3. `ConsoleApplication` читает обычные команды и multiline сообщения только через `ConsoleInput.readLine()`.
 4. `ConsoleApprovalHandler` читает подтверждение только через `ConsoleInput.readApprovalLine(timeout, cancellationToken)`.
-5. Когда approval активен, он получает приоритет над обычным чтением, уже ожидающим строку. После завершения approval обычный REPL продолжает читать очередь.
+5. Когда approval активен, он получает приоритет над обычным чтением REPL, уже ожидающим строку. После завершения approval обычный REPL продолжает читать очередь.
 6. Если строка физически поступила после approval deadline, она не принимается как подтверждение и остаётся в очереди для обычного REPL.
 7. Одновременно допускается только один обычный consumer и один approval read; конкурентные approval requests отклоняются как ошибка использования.
 
 `ConsoleApprovalHandler.DEFAULT_APPROVAL_TIMEOUT` — 10 минут. Любой результат кроме точного operation-specific confirmation token означает отказ. EOF также отклоняет операцию. `CancellationToken` будит ожидающий approval, а `TaskBudgetApprovalHandler` сохраняет прежнюю паузу active task budget.
 
-Production bootstrap использует `ConsoleInput` непосредственно. Deprecated `Scanner` compatibility constructors сохраняются только для существующих тестов/внешних callers и получают один общий `ConsoleInput` на один Scanner.
+Пользователь подтвердил Maven suite после применения ConsoleInput:
+
+```text
+[WARNING] Tests run: 379, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+Ручная проверка полного 10-минутного timeout и сохранения следующей строки пока не подтверждена; поэтому Stage 5 целиком не отмечается `DONE`.
+
+## 2. Research efficiency — текущая доработка
+
+### Проблема
+
+Research phase запускается до Planner. Прежний prompt начинал с просмотра структуры каталогов, а `WorkspaceResearchService` требовал хотя бы один `list_directory`/`read_file`/search независимо от фактического запроса. В результате модель могла делать лишний обход проекта до выполнения явно запрошенной проверки Maven.
+
+### Требуемое поведение
+
+1. User task — первичный источник scope и порядка действий. Выполнять минимальный достаточный набор операций; не добавлять общий обзор проекта по умолчанию.
+2. Если пользователь явно просит `mvn test`, `compile`, `package` или другую доступную Maven-проверку, Maven должен быть первым tool call research-фазы. До него не делать directory listing, поиск или чтение source files. Сначала получить `RUN` approval.
+3. После Maven output использовать точные failing test/source paths. При запросе диагностики/исправления читать failing test и непосредственно связанный production file; остальные файлы читать только при конкретной необходимости.
+4. Если пользователь просит только запустить сборку/тесты и сообщить результат, успешный вызов Maven является достаточным evidence; не читать source files «ради checklist».
+5. Если задача называет конкретный путь/класс/метод, читать его напрямую. Directory listing/search использовать только для обнаружения реально неизвестного пути/символа.
+6. Полный scan проекта выполнять только по явной просьбе пользователя: full scan, audit, inventory или repository-wide analysis. При scan исключать generated/build output и `.git`, если они отдельно не запрошены.
+7. Planner не добавляет дублирующие проверки, уже выполненные в Research, кроме повторного запуска после изменения кода.
+8. Execution Agent переиспользует research evidence, не перечитывает несвязанные файлы и не повторяет уже выполненные проверки без причины.
+9. Существующие ToolPolicy, approval Maven, запрет write/delete в research и approved file scope остаются без изменений. Prompt меняет стратегию действий, но не является границей безопасности.
+
+### Технические изменения в комплекте
+
+- `WorkspaceResearchService` заменяет обязательное требование успешного file read на требование релевантного workspace evidence. В evidence входят read/search, Git status/diff и Maven. Это позволяет выполнить явно запрошенный Maven-only workflow без искусственного чтения файлов.
+- Research prompt определяет порядок действий для Maven-first, прямого чтения известных путей, narrow search и explicit full scan.
+- `TaskPlanner` запрещает расплывчатые/спекулятивные шаги изучения всего проекта, избегает повторов уже выполненной проверки.
+- `AgentTaskServiceFactory` просит execution Agent использовать минимальные действия, напрямую читать известные пути и переиспользовать research.
+- Добавлены тесты для Maven-only research, чтения явно названного файла без directory listing, минимальной стратегии Planner и execution prompt.
 
 ## 3. Что не входит в Stage 5
 
 Stage 5 не превращает консоль в многозадачный интерактивный чат и не разрешает добавлять user messages в Agent во время выполнения. Наличие фонового stdin reader само по себе этого не обеспечивает.
 
-Будущий task steering требует:
+Будущий task steering требует асинхронного запуска Agent task, отдельного task-scoped inbox/command API и вставки сообщения в текущий рабочий transcript только между завершёнными assistant/tool-call циклами. Для Desktop GUI такое взаимодействие будет естественнее и должно быть спроектировано отдельно на уровне Application Layer.
 
-- асинхронного запуска Agent task, чтобы frontend не блокировался на `sendMessage`;
-- отдельного task-scoped inbox/command API;
-- хранения входящего сообщения до безопасной точки между завершёнными assistant/tool-call циклами;
-- добавления сообщения в текущий рабочий transcript до следующего model request, но не посреди незаконченной tool-call sequence;
-- фиксации steering messages в task history и соблюдения context budget;
-- UI для различения обычного сообщения, команды отмены и approval.
-
-Для Desktop GUI такое взаимодействие будет естественнее. Оно должно проектироваться отдельно на уровне Application Layer и не должно добавлять JavaFX-зависимости в Agent Core.
-
-## 4. Изменяемые файлы
-
-**Production:**
-
-- `src/main/java/harness/console/ConsoleInput.java` — новый общий reader/queue и bounded approval read.
-- `src/main/java/harness/console/ConsoleApplication.java` — обычный REPL и multiline input читаются через ConsoleInput.
-- `src/main/java/harness/console/approval/ConsoleApprovalHandler.java` — 10-минутный timeout и cancellation-aware approval.
-- `src/main/java/harness/Main.java` — создание одного ConsoleInput и передача его двум Console-компонентам.
-
-**Tests:**
-
-- `src/test/java/harness/console/ConsoleInputTest.java` — FIFO, timeout, line preservation, priority.
-- `src/test/java/harness/console/approval/ConsoleApprovalHandlerTest.java` — exact token, EOF, timeout, cancellation, default timeout.
-
-Legacy tests continue to compile through deprecated Scanner constructors. No production service/Core API is changed.
-
-## 5. Автоматические acceptance criteria
-
-- Порядок строк сохраняется при последовательном чтении обычного ввода и approval.
-- При approval активный REPL reader не может забрать строку подтверждения раньше approval consumer.
-- Timeout даёт `TIMED_OUT`, операция отклоняется, поздняя строка остаётся доступной normal REPL.
-- EOF до подтверждения отклоняет операцию.
-- Только точный confirmation token разрешает операцию.
-- Отмена task cancellation token пробуждает ожидающий approval и не поглощает следующую строку.
-- По умолчанию timeout равен ровно 10 минутам.
-- Существующие console multiline, PLAN/AGENT approval и end-to-end integration tests продолжают проходить.
-
-Ожидаемое количество suite — 379 тестов, 0 failures/errors и прежний 1 skipped, если никаких дополнительных тестов/изменений в базовой ветке нет. Это только оценка до локального Maven.
-
-## 6. Ручная проверка
+## 4. Ручная проверка ConsoleInput
 
 1. Обычный CHAT: `/send`, многострочное сообщение, `/end`, затем `/help` — сообщение и следующая команда обрабатываются в правильном порядке.
 2. AGENT: запросить план, подтвердить `APPROVE`; убедиться, что следующий approval (например, `RUN`) получает свою строку, а остаток ввода не теряется.
@@ -76,12 +70,21 @@ Legacy tests continue to compile through deprecated Scanner constructors. No pro
 4. Отказ: ввести неправильный токен — операция не выполняется.
 5. EOF: закрытие stdin до подтверждения отклоняет операцию без зависания.
 
-## 7. Проверка пользователя
+## 5. Проверка текущей research-efficiency доработки
 
-Запустить в Windows/Java 25:
+На Windows / Java 25 выполнить:
 
 ```powershell
 mvn clean compile test
 ```
 
-Stage 5 остаётся PREPARED, пока пользователь не подтвердит успешный Maven suite и сценарии ввода/approval. `pom.xml`, версии и зависимости не менялись.
+Первый пользовательский Maven suite — **382 tests, 4 failures, 0 errors, 1 skipped**. Три ошибки были вызваны поиском фраз через переводы строк в Java text blocks; проверки переведены на нормализацию whitespace. Четвёртая выявила, что отклонённый `RUN` возвращал обычную строку и поэтому `maven` ошибочно учитывался как выполненный tool. Теперь `MavenTool` выбрасывает отдельный `ToolExecutionRejectedException`; `Agent` передаёт модели штатный результат отказа, сохраняет `APPROVAL_REJECTED` для консольного/структурированного отчёта, но не добавляет `maven` в `executedToolNames`. Интеграционный тест проверяет и продолжение чтения после отказа, и то, что отказанный Maven без других workspace evidence не считается успешным исследованием.
+
+После hotfix выполнить повторный Maven suite на Java 25. Ожидается **382 tests, 0 failures/errors и прежний 1 skipped**; это ожидание, не подтверждённый результат. Отдельно выполнить ручные сценарии:
+
+- Задание «Запусти `mvn test`, сообщи упавший тест» — первым действием должен быть запрос `RUN`, затем Maven; не должно быть предварительного обхода каталогов.
+- Задание «Запусти Maven, найди причину падения и исправь» — Maven должен запуститься первым; после результата агент читает только failing test и связанный source file (прочие только по конкретной необходимости), затем предлагает минимальный plan.
+- Задание с явно названным файлом — агент читает этот файл напрямую, без предварительного listing всего проекта.
+- Задание «Просканируй весь проект» — допускается широкий scan с исключением generated output и `.git`, если не указано иное.
+
+Research-efficiency остаётся PREPARED до успешного повторного Maven suite и подтверждения ключевых ручных сценариев. Stage 5 целиком также ожидает ручную проверку ConsoleInput timeout. `pom.xml`, версии и зависимости не менялись.
