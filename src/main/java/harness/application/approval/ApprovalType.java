@@ -5,7 +5,8 @@ public enum ApprovalType {
 
     DELETE_FILE("DELETE"),
     RUN_MAVEN("RUN"),
-    EXECUTE_PLAN("APPROVE");
+    EXECUTE_PLAN("APPROVE"),
+    EXTEND_FILE_SCOPE("ALLOW");
 
     private final String confirmationToken;
 

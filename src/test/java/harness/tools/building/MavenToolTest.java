@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,7 +35,7 @@ class MavenToolTest {
     }
 
     @Test
-    void shouldRequestApprovalBeforeExecutingMavenCommand() {
+    void shouldRequestApprovalBeforeExecutingMavenCommandAndWarnAboutWorkspaceSideEffects() {
         AtomicReference<ApprovalRequest> captured = new AtomicReference<>();
         MavenTool approvingTool = new MavenTool(
                 new WorkspacePathResolver(tempDir),
@@ -54,6 +53,10 @@ class MavenToolTest {
         assertEquals("test", captured.get().details().get("goal"));
         assertTrue(captured.get().details().get("command").contains("test"));
         assertEquals("45 seconds", captured.get().details().get("timeout"));
+        assertTrue(captured.get().details().get("sideEffectsWarning").contains("plugins"));
+        assertTrue(captured.get().details().get("sideEffectsWarning").contains("modify files"));
+        assertTrue(approvingTool.definition().function().description().contains("explicit user RUN approval"));
+        assertTrue(approvingTool.definition().function().description().contains("target/"));
         assertEquals(1, commandExecutor.getCalls());
     }
 

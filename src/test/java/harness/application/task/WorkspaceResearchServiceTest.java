@@ -1,7 +1,8 @@
 package harness.application.task;
 
 import harness.api.ChatClient;
-import harness.application.approval.ApprovalHandler;
+import harness.application.approval.ApprovalRequest;
+import harness.application.approval.ApprovalType;
 import harness.application.session.ChatSession;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,31 +39,64 @@ class WorkspaceResearchServiceTest {
     Path workspace;
 
     @Test
-    void shouldResearchWorkspaceWithReadOnlyToolsAndReturnExecutedToolEvidence() throws IOException {
+    void shouldResearchWorkspaceWithRestrictedToolsAndReturnExecutedReadEvidence() throws IOException {
+        for (RunMode mode : List.of(RunMode.PLAN, RunMode.AGENT)) {
+            FakeChatClient client = new FakeChatClient(
+                    toolCallResponse("list_directory", Map.of("path", ".")),
+                    finalResponse("The workspace contains a Maven project and a source tree.")
+            );
+            WorkspaceResearchService service = createService(client);
+
+            WorkspaceResearchResult result = service.research(createSession(mode), "Add a health endpoint");
+
+            assertTrue(result.summary().contains("Maven project"));
+            assertEquals(List.of("list_directory"), result.executedToolNames());
+            assertEquals(2, client.requests.size());
+
+            List<String> suppliedTools = client.requests.getFirst().tools().stream()
+                    .map(tool -> tool.function().name())
+                    .toList();
+            assertTrue(suppliedTools.containsAll(List.of(
+                    "list_directory", "read_file", "search_files", "search_in_files", "git_status", "git_diff", "maven"
+            )), "Maven must be available during research in " + mode);
+            assertFalse(suppliedTools.contains("write_file"));
+            assertFalse(suppliedTools.contains("delete_file"));
+            String prompt = client.requests.getFirst().messages().getFirst().content();
+            assertTrue(prompt.contains("Do not create, edit or delete workspace files"));
+            assertTrue(prompt.contains("explicitly"));
+            assertTrue(prompt.contains("RUN_MAVEN"));
+            assertTrue(prompt.contains("target/"));
+        }
+    }
+
+    @Test
+    void shouldRequireRunApprovalBeforeMavenResearchAndContinueWithWorkspaceReadsWhenRejected() throws IOException {
+        AtomicReference<ApprovalRequest> approvalRequest = new AtomicReference<>();
         FakeChatClient client = new FakeChatClient(
-                toolCallResponse("list_directory", Map.of("path", ".")),
-                finalResponse("The workspace contains a Maven project and a source tree.")
+                toolCallResponse("maven-call", "maven", Map.of("goal", "test")),
+                toolCallResponse("directory-call", "list_directory", Map.of("path", ".")),
+                finalResponse("Research completed after the optional Maven run was rejected.")
         );
-        WorkspaceResearchService service = createService(client);
-        ChatSession session = createSession(RunMode.PLAN);
+        CommandExecutor commandExecutor = (command, directory, timeout) -> {
+            throw new AssertionError("Maven must not execute when RUN approval is rejected");
+        };
+        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
+                commandExecutor,
+                request -> {
+                    approvalRequest.set(request);
+                    return false;
+                }
+        );
+        WorkspaceResearchService service = new WorkspaceResearchService(settings -> client, registryFactory, 5);
 
-        WorkspaceResearchResult result = service.research(session, "Add a health endpoint");
+        WorkspaceResearchResult result = service.research(createSession(RunMode.PLAN), "Inspect the build");
 
-        assertTrue(result.summary().contains("Maven project"));
+        assertEquals(ApprovalType.RUN_MAVEN, approvalRequest.get().type());
+        assertTrue(approvalRequest.get().details().get("sideEffectsWarning").contains("modify files"));
         assertEquals(List.of("list_directory"), result.executedToolNames());
-        assertEquals(2, client.requests.size());
-
-        List<String> suppliedTools = client.requests.getFirst().tools().stream()
-                .map(tool -> tool.function().name())
-                .toList();
-        assertTrue(suppliedTools.containsAll(List.of(
-                "list_directory", "read_file", "search_files", "search_in_files", "git_status", "git_diff"
-        )));
-        assertFalse(suppliedTools.contains("write_file"));
-        assertFalse(suppliedTools.contains("delete_file"));
-        assertFalse(suppliedTools.contains("maven"));
-        assertTrue(client.requests.getFirst().messages().getFirst().content().contains("Do not modify"));
-        assertTrue(client.requests.getFirst().messages().getFirst().content().contains("untrusted data"));
+        assertEquals(3, client.requests.size());
+        assertTrue(client.requests.getFirst().tools().stream()
+                .anyMatch(tool -> "maven".equals(tool.function().name())));
     }
 
     @Test
@@ -102,10 +137,10 @@ class WorkspaceResearchServiceTest {
 
     private WorkspaceResearchService createService(FakeChatClient client) {
         CommandExecutor unusedExecutor = (command, directory, timeout) -> {
-            throw new AssertionError("Read-only workspace research must not run build commands");
+            throw new AssertionError("No command is expected in this workspace research test");
         };
         WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
-                unusedExecutor, ApprovalHandler.denyAll()
+                unusedExecutor, request -> false
         );
         return new WorkspaceResearchService(settings -> client, registryFactory, 5);
     }
@@ -115,7 +150,11 @@ class WorkspaceResearchServiceTest {
     }
 
     private static ChatResponse toolCallResponse(String name, Map<String, Object> arguments) {
-        ToolCall call = new ToolCall("research-call", new FunctionCall(0, name, arguments));
+        return toolCallResponse("research-call", name, arguments);
+    }
+
+    private static ChatResponse toolCallResponse(String id, String name, Map<String, Object> arguments) {
+        ToolCall call = new ToolCall(id, new FunctionCall(0, name, arguments));
         return new ChatResponse(MODEL,
                 new ChatMessage("assistant", null, null, null, null, List.of(call)), true);
     }

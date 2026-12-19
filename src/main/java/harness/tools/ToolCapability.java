@@ -6,7 +6,8 @@ public enum ToolCapability {
     READ_GIT,
     WRITE_WORKSPACE,
     DELETE_WORKSPACE,
-    RUN_BUILD;
+    RUN_BUILD,
+    REQUEST_SCOPE_EXTENSION;
 
     /**
      * Resolves the capability for a built-in tool by its stable function name.
@@ -23,6 +24,7 @@ public enum ToolCapability {
             case "create_file", "write_file", "apply_patch" -> WRITE_WORKSPACE;
             case "delete_file" -> DELETE_WORKSPACE;
             case "maven" -> RUN_BUILD;
+            case "request_scope_extension" -> REQUEST_SCOPE_EXTENSION;
             default -> throw new IllegalArgumentException("Tool capability is not declared for tool: " + toolName);
         };
     }

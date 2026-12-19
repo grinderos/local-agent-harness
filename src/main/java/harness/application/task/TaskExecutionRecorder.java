@@ -49,7 +49,8 @@ final class TaskExecutionRecorder {
         }
 
         switch (event.type()) {
-            case TOOL_STARTED -> pendingTools.add(new PendingTool(phase, event, safeInvocationSummary(event.toolName(), event.summary())));
+            case TOOL_STARTED -> pendingTools.add(new PendingTool(
+                    phase, event, safeInvocationSummary(event.toolName(), event.summary())));
             case TOOL_COMPLETED -> completeTool(phase, event);
             case ITERATION_LIMIT_REACHED -> iterationLimitReached = true;
         }
@@ -162,6 +163,10 @@ final class TaskExecutionRecorder {
         if ("maven".equals(toolName) && normalized.startsWith("maven execution cancelled by user.")) {
             return ToolOutcome.APPROVAL_REJECTED;
         }
+        if ("request_scope_extension".equals(toolName)
+                && normalized.startsWith("scope extension rejected by user.")) {
+            return ToolOutcome.APPROVAL_REJECTED;
+        }
         if (hasFailedProcessStatus(toolName, result)) {
             return ToolOutcome.FAILED;
         }
@@ -200,6 +205,9 @@ final class TaskExecutionRecorder {
         }
         if ("git_diff".equals(toolName)) {
             return "Read Git diff";
+        }
+        if ("request_scope_extension".equals(toolName)) {
+            return "Request additional approved file scope";
         }
         if (summary == null || summary.isBlank()) {
             return "Tool execution";

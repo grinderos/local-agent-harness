@@ -29,7 +29,7 @@ class ToolRegistryTest {
                 .map(definition -> definition.function().name())
                 .toList();
 
-        assertEquals(List.of("read_file", "git_diff"), names);
+        assertEquals(List.of("read_file", "git_diff", "maven"), names);
     }
 
     @Test

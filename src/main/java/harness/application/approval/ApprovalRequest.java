@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -13,6 +14,9 @@ public record ApprovalRequest(
         String summary,
         Map<String, String> details
 ) {
+
+    private static final String MAVEN_SIDE_EFFECT_WARNING = "Maven plugins and project build code may execute "
+            + "arbitrary project logic and create or modify files inside the workspace (for example target/).";
 
     public ApprovalRequest {
         Objects.requireNonNull(type, "Approval type must not be null");
@@ -53,12 +57,47 @@ public record ApprovalRequest(
 
         return new ApprovalRequest(
                 ApprovalType.RUN_MAVEN,
-                "Run a Maven build in the workspace",
+                "Run a Maven build; build plugins may execute project code and modify workspace files",
                 Map.of(
                         "goal", goal,
                         "command", command,
                         "workingDirectory", workingDirectory.toString(),
-                        "timeout", timeout.toSeconds() + " seconds"
+                        "timeout", timeout.toSeconds() + " seconds",
+                        "sideEffectsWarning", MAVEN_SIDE_EFFECT_WARNING
+                )
+        );
+    }
+
+    /** Requests explicit approval to add validated workspace-relative files to the active Agent scope. */
+    public static ApprovalRequest extendFileScope(
+            List<String> additionalPaths,
+            String reason,
+            int currentScopeCount,
+            int maximumScopeCount
+    ) {
+        Objects.requireNonNull(additionalPaths, "Additional paths must not be null");
+        if (additionalPaths.isEmpty() || additionalPaths.stream().anyMatch(path -> path == null || path.isBlank())) {
+            throw new IllegalArgumentException("At least one non-empty additional path is required");
+        }
+        requireText(reason, "Scope extension reason");
+        if (currentScopeCount < 0 || maximumScopeCount <= 0 || currentScopeCount > maximumScopeCount
+                || additionalPaths.size() > maximumScopeCount - currentScopeCount) {
+            throw new IllegalArgumentException("Scope extension exceeds the configured file limit");
+        }
+
+        String renderedPaths = additionalPaths.stream()
+                .map(path -> "- " + path)
+                .collect(java.util.stream.Collectors.joining(System.lineSeparator()));
+        return new ApprovalRequest(
+                ApprovalType.EXTEND_FILE_SCOPE,
+                "Allow the Agent to modify additional workspace files",
+                Map.of(
+                        "paths", renderedPaths,
+                        "reason", reason.trim(),
+                        "currentFileCount", Integer.toString(currentScopeCount),
+                        "additionalFileCount", Integer.toString(additionalPaths.size()),
+                        "maximumFileCount", Integer.toString(maximumScopeCount),
+                        "warning", "This approval only expands the active file scope; it does not modify files by itself."
                 )
         );
     }

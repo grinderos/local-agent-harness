@@ -32,7 +32,9 @@ public class MavenTool implements AgentTool {
                     "Run a restricted Maven build inside the workspace. "
                             + "Allowed goals: compile, test, package. "
                             + "Optionally run a specific test class or clean before execution. "
-                            + "Maximum execution time: 600 seconds. Execution requires user approval.",
+                            + "Maximum execution time: 600 seconds. Execution requires explicit user RUN approval. "
+                            + "Maven plugins and project build code may execute arbitrary project logic and "
+                            + "create or modify workspace files (for example target/); this can happen in PLAN research.",
                     Map.of(
                             "type", "object",
                             "properties", Map.of(

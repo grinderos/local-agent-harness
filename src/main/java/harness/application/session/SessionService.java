@@ -68,6 +68,28 @@ public class SessionService {
         return update(sessionId, session -> session.appendMessage(message));
     }
 
+    /** Saves the current draft or approved plan as part of the owning session snapshot. */
+    public ChatSession savePlanState(UUID sessionId, SessionPlanState planState) {
+        Objects.requireNonNull(planState, "Session plan state must not be null");
+        return update(sessionId, session -> session.withPlanState(planState));
+    }
+
+    /** Marks the current plan revision as approved without changing its file scope or revision. */
+    public ChatSession approveCurrentPlan(UUID sessionId) {
+        return update(sessionId, session -> {
+            SessionPlanState current = session.planState();
+            if (current == null) {
+                throw new IllegalStateException("The session does not have a plan to approve");
+            }
+            return session.withPlanState(current.approve());
+        });
+    }
+
+    /** Clears the active plan and any approved file-scope extensions. */
+    public ChatSession clearPlanState(UUID sessionId) {
+        return update(sessionId, ChatSession::withoutPlanState);
+    }
+
     public boolean deleteSession(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         return sessionRepository.deleteById(sessionId);

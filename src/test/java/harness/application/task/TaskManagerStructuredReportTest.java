@@ -3,6 +3,8 @@ package harness.application.task;
 import harness.api.ChatClient;
 import harness.api.ChatClientProvider;
 import harness.application.approval.ApprovalHandler;
+import harness.application.approval.ApprovalRequest;
+import harness.application.approval.ApprovalType;
 import harness.application.session.ChatSession;
 import harness.config.ModelProvider;
 import harness.config.ModelSettings;
@@ -22,6 +24,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -30,6 +33,7 @@ import static harness.application.task.TaskExecutionReport.ChangeType;
 import static harness.application.task.TaskExecutionReport.CompletionReason;
 import static harness.application.task.TaskExecutionReport.Phase;
 import static harness.application.task.TaskExecutionReport.ToolOutcome;
+import static harness.application.task.TaskExecutionReport.ValidationStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -87,6 +91,47 @@ class TaskManagerStructuredReportTest {
         assertTrue(report.attentionItems().stream().anyMatch(item -> item.contains("missing_tool")));
     }
 
+    @Test
+    void shouldRecordApprovedMavenResearchInWorkspaceResearchPhase() throws IOException {
+        FakeChatClient client = new FakeChatClient(
+                toolCall("maven-research", "maven", Map.of("goal", "test")),
+                toolCall("directory-research", "list_directory", Map.of("path", ".")),
+                finalResponse("Workspace inspection completed; Maven tests passed."),
+                planResponse()
+        );
+        ChatClientProvider provider = settings -> client;
+        List<ApprovalRequest> approvalRequests = new ArrayList<>();
+        ApprovalHandler approvals = request -> {
+            approvalRequests.add(request);
+            return true;
+        };
+        CommandExecutor commandExecutor = (command, directory, timeout) ->
+                new CommandExecutor.Result(0, "[INFO] BUILD SUCCESS", false, false);
+        WorkspaceToolRegistryFactory registryFactory = new WorkspaceToolRegistryFactory(
+                commandExecutor, approvals);
+        WorkspaceResearchService researchService = new WorkspaceResearchService(provider, registryFactory, 5);
+        PlanTaskService planTaskService = new PlanTaskService(provider, researchService);
+        AgentTaskServiceFactory agentFactory = new AgentTaskServiceFactory(provider, registryFactory, 5);
+        TaskManager manager = new TaskManager(
+                planTaskService, agentFactory, approvals, new InMemoryTaskRepository());
+        ChatSession session = ChatSession.create(
+                RunMode.PLAN, workspace, ModelSettings.defaultsFor(ModelProvider.OLLAMA));
+
+        TaskSnapshot result = manager.createPlan(session, "Inspect build health");
+
+        assertEquals(TaskState.COMPLETED, result.state());
+        assertTrue(approvalRequests.stream().anyMatch(request -> request.type() == ApprovalType.RUN_MAVEN));
+        TaskExecutionReport report = result.executionReport();
+        assertTrue(report.toolExecutions().stream().anyMatch(execution ->
+                execution.phase() == Phase.WORKSPACE_RESEARCH
+                        && "maven".equals(execution.toolName())
+                        && execution.outcome() == ToolOutcome.SUCCEEDED));
+        assertEquals(1, report.validations().size());
+        assertEquals(Phase.WORKSPACE_RESEARCH, report.validations().getFirst().phase());
+        assertEquals(ValidationStatus.PASSED, report.validations().getFirst().status());
+        assertEquals(0, report.validations().getFirst().exitCode());
+    }
+
     private static ChatResponse toolCall(String id, String name, Map<String, Object> arguments) {
         ToolCall call = new ToolCall(id, new FunctionCall(0, name, arguments));
         return new ChatResponse(MODEL,
@@ -95,7 +140,8 @@ class TaskManagerStructuredReportTest {
 
     private static ChatResponse planResponse() {
         ToolCall call = new ToolCall("plan-call", new FunctionCall(0, "submit_plan", Map.of(
-                "steps", List.of(Map.of("id", 1, "description", "Create the marker file"))
+                "steps", List.of(Map.of("id", 1, "description", "Create the marker file")),
+                "files_to_change", List.of("created.txt")
         )));
         return new ChatResponse(MODEL,
                 new ChatMessage("assistant", null, null, null, null, List.of(call)), true);
