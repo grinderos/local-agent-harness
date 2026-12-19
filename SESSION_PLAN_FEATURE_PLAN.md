@@ -1,8 +1,8 @@
 # Session Plan Lifecycle — утверждённый план реализации
 
-**Рабочая ветка:** `feature/session-plan`  
+**Рабочая ветка:** `feature/console-upgrade`  
 **Исходный базовый commit:** `8e8e777225f00cfccf7e38745913e841d54fb92d`  
-**HEAD после Stage 3:** `22d13a9c1c4527e40d011419cfc7bcbb7321710c`  
+**HEAD после Stage 4 (база Stage 5):** `dc9eb496e6ef1ac916686d3eb244bb1352a6ab84`  
 **Версия проекта:** `1.8.2`  
 **Java release:** `25`
 
@@ -45,9 +45,13 @@
 
 Maven execution и validation result фиксируются в `TaskExecutionReport` с фазой `WORKSPACE_RESEARCH`. Maven не заменяет успешное исследование: research по-прежнему обязан выполнить хотя бы один workspace read/search tool.
 
-## Approval timeout
+### Approval timeout и владение консольным вводом
 
-Консоль ожидает подтверждение не более 10 минут. Чтение stdin должно иметь одного владельца: общий `ConsoleInput` с очередью строк, чтобы таймаут approval не оставлял заблокированный reader и не перехватывал следующую команду.
+Консоль ожидает подтверждение не более 10 минут. Единственный владелец физического ввода — общий `ConsoleInput`. Он читает строки одним выделенным потоком и помещает их в очередь; `ConsoleApplication` и `ConsoleApprovalHandler` получают строки только через этот компонент.
+
+Во время активного approval запрос подтверждения имеет приоритет над ожидающим обычным чтением REPL. После timeout или отмены запроса поздняя строка остаётся в очереди и может быть получена обычным REPL. Timeout означает отказ в операции. `TaskBudgetApprovalHandler` по-прежнему приостанавливает активное время задачи на период человеческого решения.
+
+Stage 5 не добавляет возможность досылать новые инструкции в уже работающий Agent. Это отдельная функция task steering: она потребует асинхронного исполнения задачи, очереди входящих сообщений и вставки сообщения в рабочий transcript только между завершёнными LLM/tool-call циклами. Текущий консольный интерфейс остаётся последовательным.
 
 ## Этапы реализации
 
@@ -57,7 +61,7 @@ Maven execution и validation result фиксируются в `TaskExecutionRep
 | 2 | Переиспользование плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
 | 3 | Maven в PLAN/AGENT research | DONE — Maven в обоих режимах, отдельный `RUN`, результаты ручного E2E подтверждены |
 | 4 | Динамическое расширение файлового scope | DONE — 372 tests green (0 failures/errors, 1 skipped); ручные allow/reject/persistence подтверждены; лимит 32 покрыт автоматическими тестами |
-| 5 | ConsoleInput и approval timeout 10 минут | NOT STARTED — таймаут безопасно отклоняет операцию; следующий ввод не теряется |
+| 5 | ConsoleInput и approval timeout 10 минут | PREPARED — код и тесты подготовлены; ожидается Maven suite и ручная проверка timeout/сохранения следующей строки |
 | 6 | Документация, интеграционные и ручные проверки | NOT STARTED — полный Maven suite и Gate-проверки проходят на JDK 25 |
 
 ## Результат Stage 4

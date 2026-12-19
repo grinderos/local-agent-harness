@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Scanner;
 import java.util.UUID;
 
@@ -49,7 +50,7 @@ public final class ConsoleApplication {
             then continues using the approved session plan. Use /plan new or /plan update to propose a revision.
             """;
 
-    private final Scanner input;
+    private final ConsoleInput input;
     private final PrintStream output;
     private final SessionService sessionService;
     private final ApplicationMessageService messageService;
@@ -57,15 +58,27 @@ public final class ConsoleApplication {
     private UUID activeSessionId;
 
     public ConsoleApplication(
-            Scanner input,
+            ConsoleInput input,
             PrintStream output,
             SessionService sessionService,
             ApplicationMessageService messageService
     ) {
-        this.input = Objects.requireNonNull(input, "Input scanner must not be null");
+        this.input = Objects.requireNonNull(input, "Console input must not be null");
         this.output = Objects.requireNonNull(output, "Output stream must not be null");
         this.sessionService = Objects.requireNonNull(sessionService, "Session service must not be null");
         this.messageService = Objects.requireNonNull(messageService, "Application message service must not be null");
+    }
+
+    /** Compatibility constructor; the Scanner is shared through the single ConsoleInput owner. */
+    @SuppressWarnings("removal")
+    @Deprecated(forRemoval = true)
+    public ConsoleApplication(
+            Scanner scanner,
+            PrintStream output,
+            SessionService sessionService,
+            ApplicationMessageService messageService
+    ) {
+        this(ConsoleInput.shared(scanner), output, sessionService, messageService);
     }
 
     /** Starts the REPL and returns when /exit is entered or input reaches EOF. */
@@ -81,11 +94,12 @@ public final class ConsoleApplication {
             output.print("harness[" + session.mode() + "]> ");
             output.flush();
 
-            if (!input.hasNextLine()) {
+            Optional<String> nextLine = readLine();
+            if (nextLine.isEmpty()) {
                 break;
             }
 
-            String line = input.nextLine().trim();
+            String line = nextLine.get().trim();
             if (line.isEmpty()) {
                 continue;
             }
@@ -98,6 +112,15 @@ public final class ConsoleApplication {
         }
 
         output.println("Goodbye.");
+    }
+
+    private Optional<String> readLine() {
+        try {
+            return input.readLine();
+        } catch (IOException exception) {
+            output.println("Console input failed: " + safeMessage(exception));
+            return Optional.empty();
+        }
     }
 
     private void initializeActiveSession() {
@@ -145,8 +168,12 @@ public final class ConsoleApplication {
 
         List<String> lines = new ArrayList<>();
         boolean terminated = false;
-        while (input.hasNextLine()) {
-            String line = input.nextLine();
+        while (true) {
+            Optional<String> nextLine = readLine();
+            if (nextLine.isEmpty()) {
+                break;
+            }
+            String line = nextLine.get();
             if ("/end".equals(line.trim())) {
                 terminated = true;
                 break;
