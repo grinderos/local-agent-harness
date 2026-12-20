@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ProcessCommandExecutor implements CommandExecutor {
 
     private static final int MAX_OUTPUT_CHARS = 30_000;
+    private static final long DESCENDANT_TERMINATION_WAIT_MILLIS = 3_000;
+    private static final long DESCENDANT_TERMINATION_POLL_MILLIS = 25;
 
     @Override
     public Result execute(List<String> command, Path workingDirectory, Duration timeout)
@@ -137,17 +139,58 @@ public class ProcessCommandExecutor implements CommandExecutor {
         }
     }
 
-    /** Terminates descendants before the parent so Maven's forked JVMs do not survive. */
+    /**
+     * Terminates descendants before the parent and waits briefly for the operating system
+     * to report their exit. A successful destroyForcibly() call only requests termination;
+     * it does not mean that the child has already stopped.
+     */
     private void terminateProcessTree(Process process) {
+        List<ProcessHandle> descendants = List.of();
         try {
-            List<ProcessHandle> descendants = process.toHandle().descendants().toList();
-            for (ProcessHandle descendant : descendants) {
-                descendant.destroyForcibly();
-            }
+            descendants = process.toHandle().descendants().toList();
         } catch (RuntimeException exception) {
             System.getLogger(ProcessCommandExecutor.class.getName()).log(
                     System.Logger.Level.WARNING, "Failed to enumerate child processes", exception);
         }
+
+        for (ProcessHandle descendant : descendants) {
+            destroyForcibly(descendant);
+        }
         process.destroyForcibly();
+        awaitDescendantsTermination(descendants);
+    }
+
+    private void awaitDescendantsTermination(List<ProcessHandle> descendants) {
+        long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(DESCENDANT_TERMINATION_WAIT_MILLIS);
+        while (System.nanoTime() < deadline) {
+            boolean anyAlive = false;
+            for (ProcessHandle descendant : descendants) {
+                if (descendant.isAlive()) {
+                    anyAlive = true;
+                    destroyForcibly(descendant);
+                }
+            }
+            if (!anyAlive) {
+                return;
+            }
+            try {
+                TimeUnit.MILLISECONDS.sleep(DESCENDANT_TERMINATION_POLL_MILLIS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private void destroyForcibly(ProcessHandle process) {
+        try {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        } catch (RuntimeException exception) {
+            System.getLogger(ProcessCommandExecutor.class.getName()).log(
+                    System.Logger.Level.WARNING, "Failed to terminate process " + process.pid(), exception);
+        }
     }
 }

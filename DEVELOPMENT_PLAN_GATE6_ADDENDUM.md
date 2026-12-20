@@ -1,173 +1,223 @@
 # Gate 6 addendum — Task Execution Reporting & Historical Context
 
-**Рабочая ветка:** `feature/tool-call-deduplicator`  
-**Базовый HEAD:** `d1c7bb15a86dbec4ea3dd7a743947ba7fdfa2648`  
-**Дата фиксации плана:** 2026-12-20  
-**Статус:** PLANNED — следующий этап разработки перед повторной приёмкой Gate 6.
+**Рабочая ветка:** `feature/task-exec-reporting`  
+**Базовый HEAD:** `2e0444c67974b9cefe792db85d3e1a6cd577b21e`  
+**Версия проекта:** `1.8.8`  
+**Java release:** `25`  
+**Статус:** PREPARED — код и автоматические проверки подготовлены; Maven и ручная приёмка ожидаются.
 
 ## 1. Цель
 
-Закрыть две известные проблемы, обнаруженные в ручных E2E:
+Закрыть две проблемы, обнаруженные в ручных E2E:
 
-1. `TaskExecutionReport` сохраняет старые неуспешные Maven validation как активные ошибки после успешного повторного запуска той же проверки.
-2. Research Summary и session/task context могут переносить старые результаты и описание кода в новую задачу так, будто они отражают текущее состояние workspace.
+1. `TaskExecutionReport` сохранял старые неуспешные Maven validation как активные ошибки после успешного повторного запуска той же проверки.
+2. Research Summary и session/task context переносили старые результаты и описание кода в новую задачу так, будто они отражают текущее состояние workspace.
 
-Дополнительно проверить согласованность статусов задачи и отчёта при отказе approval по timeout.
+Дополнительно зафиксировать семантику `TaskState` и `TaskExecutionReport` при отказе approval по timeout.
 
-## 2. Проблема A — TaskExecutionReport aggregation
+## 2. TaskExecutionReport aggregation
 
-Воспроизведённая последовательность:
+### 2.1. Модель попыток и logical target
+
+`TaskExecutionReport.validations()` — полный audit trail всех фактически выполненных validation attempts. История не очищается при повторной проверке.
+
+Для определения текущего результата добавлены:
+
+- `latestValidations()` — последняя завершённая попытка для каждого logical validation target;
+- `supersededValidations()` — более ранние попытки, заменённые новой попыткой того же target.
+
+Для Maven logical target формируется по:
+
+- `goal`;
+- опциональному `test` class.
+
+Флаг `clean` не создаёт новый target. Неизвестный формат invocation summary fallback-ится к полному нормализованному summary, чтобы случайно не объединить проверки с недоказанной эквивалентностью.
+
+Разные Maven goals и разные test classes не объединяются.
+
+### 2.2. Агрегация Outcome и Needs attention
+
+- Последняя validation attempt для target определяет его активный статус.
+- `FAILED → PASSED` сохраняет обе записи в истории, но снимает старый failure из active `Needs attention`.
+- `PASSED → FAILED` оставляет последнюю ошибку активной.
+- `FAILED(test) → PASSED(compile)` не очищает failure `test`, поскольку это разные targets.
+- Ошибки других tools не очищаются Maven retry и продолжают учитываться отдельно.
+- `Needs attention` строится по актуальным validation statuses и нерешённым non-Maven tool outcomes.
+- Console показывает полный audit trail, но явно подписывает попытки как `[SUPERSEDED]` или `[LATEST FOR TARGET]`.
+
+### 2.3. Approval rejection
+
+Отклонённый или просроченный `RUN` не означает, что Maven был запущен:
+
+- он остаётся в `toolExecutions` как `APPROVAL_REJECTED`;
+- он не создаёт validation attempt и не может supersede ранее выполненную проверку;
+- отказ остаётся в `Needs attention`, пока пользовательский запрос не выполнен другим разрешённым способом/не завершён с частичным результатом.
+
+Отказ `request_scope_extension` также не меняет approved scope и не считается успешным выполнением запроса.
+
+### 2.4. Lifecycle state vs execution outcome
+
+`TaskState.COMPLETED` означает, что управление задачей и workflow завершились. `TaskExecutionReport.CompletionReason` описывает результат выполнения пользовательского запроса.
+
+Поэтому допустима и ожидаема пара:
 
 ```text
-mvn test → BUILD FAILED
-исправление исходного кода
-mvn test → BUILD SUCCESS
+TaskState: COMPLETED
+TaskExecutionReport: PARTIAL_SUCCESS
 ```
 
-Текущий итоговый отчёт при этом сохраняет `Outcome: PARTIAL_SUCCESS` и старый Maven failure в `Needs attention`, хотя последняя применимая проверка успешна.
+Например, Agent корректно обработал отказ scope extension, не обошёл ограничения и сообщил пользователю, что файл не создан. Workflow завершён, но запрошенное изменение не выполнено. Это не успешное выполнение задачи и не разрешение на запись.
 
-### Требуемое поведение
+Новый тест закрепляет эту разницу.
 
-- Сохранять каждую validation attempt в истории: goal/target, время, exit code и статус.
-- Вычислять текущее состояние validation по последней завершённой применимой попытке для того же логического target.
-- Успешная последняя попытка снимает старое активное замечание для того же target, но не удаляет историческую запись о failure.
-- Последняя неуспешная попытка остаётся активной, даже если более ранняя была успешной.
-- Разные goals и test targets не объединять без явного правила эквивалентности. Например, `test` и `package` либо два разных `test_class` могут представлять разные validation targets.
-- `Needs attention` строить из актуальных unresolved issues, а не из полного списка исторических failures.
-- Итоговый `Outcome` должен отражать фактическое состояние завершения задачи и актуальные проверки, а не автоматически становиться `PARTIAL_SUCCESS` только из-за исторической неудачной попытки.
-- Отказ/timeout approval не считать выполненной операцией и не маскировать как успешную валидацию.
+## 3. Historical Context и актуальность workspace facts
 
-### Автоматические проверки
+### 3.1. Архив предыдущих задач
 
-1. `FAILED → PASSED` для одного target: история содержит обе попытки, active validation = PASSED, старое замечание снято.
-2. `PASSED → FAILED` для одного target: active validation = FAILED.
-3. `FAILED(test) → PASSED(compile)`: разные targets не должны случайно очищать друг друга.
-4. Разные `test_class` targets агрегируются независимо, если текущая модель отчёта позволяет различить их.
-5. Несколько успешных/неуспешных Maven attempts сохраняют корректный порядок и provenance.
-6. Отказ `RUN`/timeout не создаёт фиктивную validation attempt и не учитывается как выполненный Maven.
-7. Отказ `request_scope_extension` не даёт разрешения на запись и не должен отображаться пользователю как успешное выполнение запроса.
-8. Проверить, что состояние `TaskSnapshot` (`COMPLETED`, `FAILED`, `CANCELLED`) и `TaskExecutionReport.Outcome` не противоречат друг другу. Если `COMPLETED` означает только завершение workflow, это значение должно быть ясно отделено от бизнес-результата `SUCCESS`/`PARTIAL_SUCCESS`.
+Добавлен `TaskHistoryContextRenderer`. Для каждой предыдущей задачи он формирует явно историческую запись с:
 
-## 3. Проблема B — Historical Context и актуальность workspace facts
+- task ID и session ID;
+- режимом и lifecycle state;
+- created/updated timestamps;
+- исходным пользовательским запросом;
+- Research summary и списком tools, записанных при той задаче;
+- историческим планом и ошибкой;
+- tool outcomes и изменёнными файлами;
+- полной validation history с отметками `SUPERSEDED` / `LATEST_AT_TASK_COMPLETION`;
+- historical attention entries.
 
-В текущем поведении следующая задача той же сессии может получить старый Research Summary, например прежний `BUILD FAILED`, даже после исправления кода и успешного повторного Maven.
+Заголовок архива сообщает модели, что предыдущие file observations, build results и Git facts не устанавливают текущее состояние workspace. Исторические планы не являются текущими инструкциями. Старые assistant/model responses и repository data остаются untrusted reference data.
 
-В последнем ручном логе независимый запрос на создание `Divider.java` также сопровождался старым approved plan и старым Research Summary о `Summarizer`/`Multiplier`. Модель должна знать историю, но не смешивать её с текущим запросом и актуальным состоянием проекта.
+Legacy `TaskSnapshot` не хранит workspace root. Поэтому архив явно запрещает предполагать, что предыдущая задача использовала тот же root, что и текущая сессия/workspace.
 
-### Требуемое поведение
+### 3.2. Исследование, сохранённое в SessionPlanState
 
-Разделить контекст минимум на четыре категории:
+При продолжении активного session plan `TaskManager` больше не передаёт `SessionPlanState.researchSummary()` как будто это результат нового Research. Summary оборачивается в historical marker с provenance:
 
-1. **Current task facts** — сведения, собранные в текущем task.
-2. **Latest workspace validation** — последняя подтверждённая проверка для конкретного workspace и логического target.
-3. **Historical task evidence** — результаты прошлых задач, сохранённые с явной исторической маркировкой.
-4. **Active session plan** — текущая утверждённая редакция плана с revision/status и отдельной семантикой от краткого task summary.
+- plan revision и state;
+- время обновления состояния плана;
+- зарегистрированные research tool names.
 
-Для исторических данных по возможности сохранять provenance:
+Точная дата/время первоначального сбора и original task ID в `SessionPlanState` не хранятся; prompt сообщает модели об этом ограничении.
 
-- task ID;
-- session ID / plan revision, если применимо;
-- workspace identity;
-- tool или validation target;
-- timestamp / sequence;
-- результат и факт последующего superseding результата.
+При продолжении approved plan старый summary передаётся Execution только через historical `WorkspaceResearchResult` и не копируется в `TaskSnapshot.researchSummary` нового task. Таким образом, последующие task archives не представляют его как результат нового Research.
 
-### Правила подачи модели
+### 3.3. Research → Execution prompt
 
-- Старый `BUILD FAILED` показывается как историческая попытка, если более поздняя применимая проверка прошла.
-- Старое содержимое файла не представляется текущим, если оно не было повторно прочитано либо не доказано неизменным по надёжному механизму.
-- Текущий prompt должен явно отделять сведения текущей задачи от исторических заметок.
-- Предыдущий task summary не должен автоматически становиться инструкцией для новой независимой задачи.
-- Утверждённый session plan переиспользуется согласно явному lifecycle-контракту. Новая задача не должна случайно наследовать нерелевантные ограничения/шаги старой редакции; при неоднозначности нужно сохранить approved plan как отдельное состояние, а не смешивать его с current task request.
-- Историческая компактизация не должна превращать старые факты в утверждения о текущем workspace.
+`AgentTaskServiceFactory` отличает два состояния:
 
-### Автоматические проверки
+- живой `AgentConversationContext` с реальным transcript и полными tool results;
+- импортированный summary без live transcript.
 
-1. Task A: Maven FAILED; код исправлен; Maven PASSED. Task B в той же сессии не должен сообщать первый failure как текущий.
-2. Task B может видеть прежний failure только с пометкой historical/superseded и ссылкой на более позднюю успешную validation.
-3. Старое содержимое файла в Task A не должно подаваться как current fact в Task B без актуализации.
-4. Новая независимая задача (например, создание `Divider`) не должна получать в качестве актуальной инструкции старый task plan по `Summarizer`.
-5. Явное продолжение активного approved plan должно по-прежнему работать.
-6. `/plan new` и `/plan update` сохраняют утверждённую семантику lifecycle; отказ новой редакции не уничтожает старую approved plan state.
-7. После compaction provenance и статус historical/current сохраняются.
+Во втором случае prompt прямо помечает summary как imported/historical evidence и требует перечитать файл/повторно выполнить проверку перед использованием данных как текущих. В этом режиме больше не утверждается, что полный Research transcript присутствует в истории.
 
-## 4. Проверки на уровне ручного E2E
+Для live transcript прежняя дедупликация и переиспользование полных результатов сохраняются.
 
-### Сценарий A — validation FAILED, затем PASSED
+### 3.4. Planning prompt и plan lifecycle
+
+`PlanTaskService` явно отделяет историю сессии от текущих workspace facts и текущего user request. `TaskManager` отдельно формулирует:
+
+- active approved plan как continuity reference;
+- предыдущую историю — как historical reference data;
+- текущий user request — как первичную инструкцию данной задачи.
+
+Существующий lifecycle не изменён: обычное сообщение продолжает active approved plan; отдельная цель создаётся через `/plan new`; обновление текущего плана — через `/plan update`.
+
+## 4. Автоматические проверки
+
+Добавлено 10 новых JUnit test methods:
+
+1. `FAILED → PASSED` для одного Maven target: история сохраняет обе попытки, latest = PASSED, старый failure удалён из active attention.
+2. `PASSED → FAILED`: последняя ошибка остаётся активной.
+3. `FAILED(test) → PASSED(compile)`: разные goals не очищают друг друга.
+4. Два разных `test` classes учитываются независимо.
+5. `clean` не образует отдельный logical validation target.
+6. Отказ/timeout Maven approval не создаёт фиктивную validation attempt.
+7. `TaskState.COMPLETED` совместим с report outcome `PARTIAL_SUCCESS` при отклонённом scope extension; scope не расширяется.
+8. Исторический renderer различает superseded и latest validation, а также маркирует прежние планы/результаты как исторические.
+9. Execution prompt маркирует imported research summary без live transcript как historical и требует refresh текущих file/build facts.
+10. Продолжение approved plan не сохраняет старый plan Research summary в новом `TaskSnapshot` как свежий Research.
+
+## 5. Ручная приёмка
+
+После успешного Maven suite выполнить сценарии:
+
+### A — FAILED, затем PASSED
 
 1. Подготовить тестовый проект с одной падающей проверкой.
 2. Запустить `mvn test` после `RUN`.
-3. Исправить файл после `APPROVE`.
+3. Исправить исходный файл после `APPROVE`.
 4. Повторить `mvn test` после нового `RUN`.
 
-Ожидается:
+Ожидается: обе попытки видны; latest validation для `goal=test` = PASSED; старый failure остаётся в audit trail как superseded, но не присутствует в active `Needs attention`; итоговый report не становится `PARTIAL_SUCCESS` только из-за superseded попытки.
 
-- обе попытки видны в истории;
-- актуальный validation status = PASSED;
-- прежний failure не остаётся в `Needs attention` как активная ошибка;
-- итоговый Outcome соответствует успешному завершению задачи;
-- в summary явно различены предыдущая неудачная и последняя успешная попытка.
+### B — PASSED, затем FAILED и разные targets
 
-### Сценарий B — новая независимая задача в той же сессии
+Проверить обратный порядок. Затем запустить разные goals или разные test classes.
 
-После сценария A отправить новый независимый запрос, не связанный с предыдущей задачей.
+Ожидается: последний FAILED остаётся активным; PASSED другого target не очищает его.
 
-Ожидается:
+### C — новая независимая задача в той же сессии
 
-- старые попытки сохранены как история;
-- текущий summary не утверждает, что workspace всё ещё имеет старый failure;
-- старые file contents не выдаются за актуальные;
-- предыдущий plan не становится неявной инструкцией новой задачи без предусмотренного lifecycle-действия.
-
-### Сценарий C — отказ approval по timeout
-
-Запросить действие, требующее `ALLOW`/`RUN`, и дождаться 10-минутного timeout.
+После исправления предыдущей задачи запросить отдельную работу. Если нужен отдельный objective/session plan, использовать `/plan new` согласно текущему lifecycle.
 
 Ожидается:
 
-- операция не исполняется;
-- право на изменение scope/файлов не выдаётся;
-- отчёт отражает `APPROVAL_REJECTED`/timeout;
-- TaskSnapshot и execution outcome согласованы и не создают впечатление полного успеха запроса;
-- после timeout следующая введённая REPL-команда обрабатывается REPL, а не просроченным approval.
+- старые задачи и validation attempts сохранены;
+- старые результаты явно historical;
+- старое file content не считается актуальным без свежего read;
+- старый `BUILD FAILED` не выдаётся за нынешний build status, если применимая более поздняя проверка прошла;
+- current user request остаётся первичной инструкцией;
+- обычное продолжение active approved plan и `/plan update` продолжают работать по прежнему контракту.
 
-### Сценарий D — Research → Execution context continuity
+### D — timeout и отказ approval
 
-Попросить изменить файл. Research читает файл; Execution после `APPROVE` повторно читает его.
+1. Запросить действие, требующее `ALLOW` или `RUN`, и дождаться 10-минутного timeout.
+2. Проверить, что операция не выполняется и scope не расширяется.
+3. После timeout ввести `/help`.
+4. Повторить с неправильным токеном и EOF.
 
-Ожидается pointer на полный результат Research, если файл не изменился. Если содержимое изменилось, Execution получает полный свежий результат.
+Ожидается: отказ отражён в отчёте; workflow может иметь `TaskState.COMPLETED` при `PARTIAL_SUCCESS`, но не `SUCCESS`; следующая строка `/help` обрабатывается REPL, а не просроченным approval.
 
-## 5. Последовательность реализации
+### E — Research → Execution
 
-1. Проследить от источника все поля `TaskExecutionReport`, историю validation attempts, вычисление `Outcome` и формирование `Needs attention`.
-2. Согласовать идентификатор логического validation target и правила superseding attempts.
-3. Исправить агрегирование, не удаляя исторические attempts.
-4. Проследить формирование session/task prompt: от `ChatSession`, `SessionPlanState`, task result и Research Summary до фактического `ChatRequest`.
-5. Ввести явное различие current vs historical evidence и provenance; не удалять историю сессии ради исправления stale summary.
-6. Отделить active approved plan от summary предыдущей задачи; сохранить существующий lifecycle `/plan new` / `/plan update`.
-7. Добавить unit/integration tests для случаев из разделов 2 и 3.
-8. Обновить `IMPLEMENTATION_STATUS.md` и этот addendum после реализации.
-9. Пользователь выполняет полный Maven suite на Java 25; затем проводятся ручные сценарии A–D и оставшиеся Gate 6 проверки.
+Попросить изменить файл. Research читает его; после plan approval Execution повторно вызывает `read_file`.
 
-## 6. Критерии завершения этапа
+Ожидается: неизменившийся файл даёт pointer на полный результат Research; изменившийся файл возвращает новый полный результат. Запись остаётся ограничена approved scope.
 
-Этап может быть отмечен `DONE` только если:
+## 6. Последовательность проверки
 
-- validation attempts сохраняются, а активный итог определяется корректно;
-- старые результаты явно исторические и не представляются текущими фактами;
-- новая независимая задача не наследует нерелевантную старую инструкцию;
-- явное продолжение approved plan продолжает работать;
-- timeout/rejection не приводит к несанкционированным изменениям и отражается согласованно;
-- автоматические тесты проходят;
-- полный Maven suite на Java 25 подтверждён пользователем;
-- ручные сценарии A–D проверены.
+1. Проверить diff и извлечь ZIP поверх корня проекта.
+2. На Windows / JDK 25 выполнить полный suite:
 
-Завершение этого этапа является необходимым, но не автоматически достаточным условием прохождения Gate 6. Окончательное решение принимается после полного Gate checklist из `DEVELOPMENT_PLAN.md` с учётом addenda.
+```powershell
+mvn clean compile test
+```
+
+3. Ожидаемая величина — 417 tests (407 предыдущих + 10 новых методов); это прогноз, а не результат запуска.
+4. Передать полный Maven summary и при падении — полные failure details.
+5. После зелёного Maven выполнить ручные сценарии A–E.
+6. Обновить `IMPLEMENTATION_STATUS.md` фактическими результатами; не отмечать этап или Gate 6 `DONE` до подтверждения всех критериев.
 
 ## 7. Ограничения
 
 - Не менять зависимости или `pom.xml` без доказанной необходимости.
-- Не повышать версию приложения в рамках обычного исправления без отдельного основания.
-- Не делать Git push/merge от имени пользователя.
-- Не ослаблять ToolPolicy, workspace boundary, approval и file-scope enforcement для исправления контекстных проблем.
-- Сохранять историю; исправлять её классификацию и актуальность, а не удалять неудачные попытки.
+- Не повышать версию приложения в рамках этого исправления.
+- Не ослаблять ToolPolicy, workspace boundary, approval и file-scope enforcement.
+- Сохранять историю validation attempts; исправлять их current/historical classification, а не удалять записи.
+- Не считать локальную компиляцию на JDK 21 заменой полного Maven suite на Java 25.
+- Не выполнять Git push/merge автоматически.
+
+## 8. Критерии завершения этапа и Gate 6
+
+Этап может быть отмечен `DONE`, только если:
+
+- effective validation per logical target определяется корректно;
+- superseded failures остаются в истории, но не в active attention;
+- historical summaries не выдаются за current workspace facts;
+- active session plan lifecycle сохранён;
+- approval timeout/rejection не создаёт несанкционированных side effects;
+- полный Maven suite на Java 25 подтверждён пользователем;
+- ручные сценарии A–E завершены.
+
+Завершение этого этапа необходимо, но само по себе не означает автоматическое прохождение Gate 6. Окончательное решение принимается после полного Gate checklist из `DEVELOPMENT_PLAN.md` и нормативных addenda.

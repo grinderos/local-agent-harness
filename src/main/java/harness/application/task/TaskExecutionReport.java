@@ -1,13 +1,27 @@
 package harness.application.task;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Immutable, frontend-independent facts observed while a PLAN or AGENT task runs.
- * Model-authored narrative remains in {@link TaskSnapshot#response()} and is not
- * treated as verified execution data.
+ *
+ * <p>{@link #validations()} is the complete audit trail of executed validation attempts.
+ * {@link #latestValidations()} is the effective state at task completion: a later attempt for
+ * the same logical target supersedes an earlier one without deleting it from the audit trail.
+ * A completed task may have {@link CompletionReason#PARTIAL_SUCCESS} even when its lifecycle
+ * state is {@code COMPLETED}; the task state means orchestration ended, while this report records
+ * whether the requested work was fully achieved.</p>
+ *
+ * <p>Model-authored narrative remains in {@link TaskSnapshot#response()} and is not treated as
+ * verified execution data.</p>
  */
 public record TaskExecutionReport(
         CompletionReason completionReason,
@@ -18,6 +32,9 @@ public record TaskExecutionReport(
         Instant startedAt,
         Instant completedAt
 ) {
+
+    private static final Pattern MAVEN_GOAL_PATTERN = Pattern.compile("(?i)(?:^|[,\\s])goal=([^,;]+)");
+    private static final Pattern MAVEN_TEST_PATTERN = Pattern.compile("(?i)(?:^|[,\\s])test=([^,;]+)");
 
     public TaskExecutionReport {
         Objects.requireNonNull(completionReason, "Completion reason must not be null");
@@ -52,6 +69,64 @@ public record TaskExecutionReport(
     public static TaskExecutionReport inProgress(Instant startedAt) {
         return new TaskExecutionReport(
                 CompletionReason.IN_PROGRESS, List.of(), List.of(), List.of(), List.of(), startedAt, null);
+    }
+
+    /** All validation attempts, including attempts later superseded by a newer result. */
+    public List<ValidationResult> validationHistory() {
+        return validations;
+    }
+
+    /**
+     * Latest completed validation attempt for each logical target, in chronological order.
+     * Approval rejections are not executions and are deliberately excluded.
+     */
+    public List<ValidationResult> latestValidations() {
+        return latestValidationAttempts(validations);
+    }
+
+    /** Earlier attempts which have a later result for the same logical target. */
+    public List<ValidationResult> supersededValidations() {
+        return supersededValidationAttempts(validations);
+    }
+
+    static List<ValidationResult> latestValidationAttempts(List<ValidationResult> attempts) {
+        Objects.requireNonNull(attempts, "Validation attempts must not be null");
+        Map<String, Integer> latestIndexes = latestValidationIndexes(attempts);
+        return latestIndexes.values().stream()
+                .sorted()
+                .map(attempts::get)
+                .toList();
+    }
+
+    static List<ValidationResult> supersededValidationAttempts(List<ValidationResult> attempts) {
+        Objects.requireNonNull(attempts, "Validation attempts must not be null");
+        Map<String, Integer> latestIndexes = latestValidationIndexes(attempts);
+        java.util.HashSet<Integer> latest = new java.util.HashSet<>(latestIndexes.values());
+        List<ValidationResult> superseded = new ArrayList<>();
+        for (int index = 0; index < attempts.size(); index++) {
+            ValidationResult attempt = attempts.get(index);
+            if (attempt.status() != ValidationStatus.APPROVAL_REJECTED && !latest.contains(index)) {
+                superseded.add(attempt);
+            }
+        }
+        return List.copyOf(superseded);
+    }
+
+    private static Map<String, Integer> latestValidationIndexes(List<ValidationResult> attempts) {
+        Map<String, Integer> latestIndexes = new HashMap<>();
+        for (int index = 0; index < attempts.size(); index++) {
+            ValidationResult attempt = Objects.requireNonNull(attempts.get(index), "Validation attempt must not be null");
+            if (attempt.status() == ValidationStatus.APPROVAL_REJECTED) {
+                continue;
+            }
+            String target = attempt.logicalTargetKey();
+            Integer previousIndex = latestIndexes.get(target);
+            if (previousIndex == null
+                    || !attempt.completedAt().isBefore(attempts.get(previousIndex).completedAt())) {
+                latestIndexes.put(target, index);
+            }
+        }
+        return latestIndexes;
     }
 
     public enum CompletionReason {
@@ -172,6 +247,31 @@ public record TaskExecutionReport(
             if (completedAt.isBefore(startedAt)) {
                 throw new IllegalArgumentException("Validation completion time must not be before its start time");
             }
+        }
+
+        /**
+         * Stable grouping key for retries of the same validation target. For Maven this is the
+         * goal plus optional test class; flags such as {@code clean} do not create a new target.
+         * Unknown invocation formats fall back to the full normalized summary to avoid merging
+         * checks whose equivalence cannot be established.
+         */
+        public String logicalTargetKey() {
+            String normalizedName = name.toLowerCase(Locale.ROOT);
+            if ("maven".equals(normalizedName)) {
+                String goal = propertyValue(MAVEN_GOAL_PATTERN, invocationSummary);
+                if (goal != null) {
+                    String testClass = propertyValue(MAVEN_TEST_PATTERN, invocationSummary);
+                    return normalizedName + "|goal=" + goal.toLowerCase(Locale.ROOT)
+                            + "|test=" + (testClass == null ? "" : testClass.trim());
+                }
+            }
+            return normalizedName + "|" + invocationSummary.toLowerCase(Locale.ROOT)
+                    .replaceAll("\\s+", " ").trim();
+        }
+
+        private static String propertyValue(Pattern pattern, String summary) {
+            Matcher matcher = pattern.matcher(summary);
+            return matcher.find() ? matcher.group(1).trim() : null;
         }
     }
 }

@@ -375,10 +375,13 @@ public final class ConsoleApplication {
 
         if (!report.validations().isEmpty()) {
             output.println("  Validations:");
+            List<TaskExecutionReport.ValidationResult> superseded = report.supersededValidations();
             report.validations().forEach(validation -> {
+                boolean isSuperseded = superseded.stream().anyMatch(previous -> previous == validation);
+                String attemptLabel = isSuperseded ? " [SUPERSEDED]" : " [LATEST FOR TARGET]";
                 String exitCode = validation.exitCode() == null ? "" : " (exit code " + validation.exitCode() + ")";
                 output.println("    " + validation.name() + " " + validation.invocationSummary()
-                        + " — " + validation.status() + exitCode);
+                        + " - " + validation.status() + exitCode + attemptLabel);
             });
         }
 
