@@ -1,8 +1,8 @@
 # Local Agent Harness — журнал реализации
 
-**Последнее обновление:** 2026-12-19  
-**Рабочая ветка:** `feature/console-upgrade`  
-**HEAD перед текущей доработкой research efficiency:** `dc20085dbf209c5c193be19d5293a75102ced47b`  
+**Последнее обновление:** 2026-12-20  
+**Рабочая ветка:** `feature/tool-call-deduplicator`  
+**HEAD перед текущей доработкой:** `758df37448d5051be869893a0f3f36ba2d086eb9`  
 **Версия проекта:** `1.8.2`  
 **Java release:** `25`  
 **Build tool:** Maven 3.9.6  
@@ -43,7 +43,8 @@ Gate 6 в целом остаётся `NOT PASSED`: предстоит закр�
 | Session Plan Stage 3 — Maven in PLAN/AGENT research | DONE | Пользователь подтвердил hotfix и ручной PLAN/AGENT Maven E2E; точный полный suite count не сообщён |
 | Session Plan Stage 4 — dynamic approved file-scope extension | DONE | 372 tests, 0 failures, 0 errors, 1 skipped; ручной E2E allow/reject/persistence подтверждён |
 | Console Upgrade Stage 5 — ConsoleInput / approval timeout | MAVEN PASSED; MANUAL PENDING | Пользователь подтвердил 379 tests, 0 failures/errors, 1 skipped; ручной E2E с timeout и сохранением следующей строки не предоставлен |
-| Research efficiency refinement | HOTFIX PREPARED; LAST MAVEN FAILED | Пользовательский прогон: 382 tests, 4 failures, 0 errors, 1 skipped; исправления подготовлены, повторный Maven ещё не подтверждён |
+| Research efficiency refinement | MAVEN PASSED; MANUAL PENDING | Пользователь подтвердил 382 tests, 0 failures, 0 errors, 1 skipped; повторное чтение между отдельными Research/Execution Agent остаётся архитектурным ограничением |
+| Tool result deduplication | PREPARED; MAVEN PENDING | Реализована дедупликация внутри одной истории Agent; Maven suite на Java 25 ещё не выполнен |
 | Gate 6 — readiness | NOT PASSED | Нужны исправления отчётности/research summary, ручная проверка timeout и полный Gate checklist |
 
 ## 2. Согласованный scope Session Plan
@@ -150,7 +151,7 @@ BUILD SUCCESS
 
 ## 9. Research efficiency refinement
 
-**Статус: HOTFIX PREPARED — последний Maven suite завершился с 4 failures; исправления подготовлены, повторный прогон не подтверждён.**
+**Статус: MAVEN PASSED; MANUAL PENDING.**
 
 Причина замечания: research phase запускалась до Planner, а первоначальный prompt предлагал начинать с directory structure. Дополнительно `WorkspaceResearchService` требовал хотя бы один file read/search tool даже для задачи, где пользователь просил только выполнить Maven и сообщить результат.
 
@@ -164,9 +165,40 @@ BUILD SUCCESS
 
 Первый пользовательский прогон: **382 tests, 4 failures, 0 errors, 1 skipped**. Три падения оказались чувствительны к переводам строк в Java text blocks; проверки исправлены нормализацией whitespace. Четвёртое выявило дефект учёта: отклонённый пользователем Maven возвращался из `MavenTool` как обычный результат и ошибочно попадал в `executedToolNames`. Теперь отказ подтверждения представлен отдельным `ToolExecutionRejectedException`, который `Agent` передаёт модели как штатный отказ и не учитывает как выполненный tool. Существующий integration test проверяет, что после отказа в списке остаётся только реально выполненный `list_directory`.
 
-После hotfix ожидается тот же suite: **382 теста** (379 подтверждённых ранее + 3 новых метода), 0 failures/errors и прежний 1 skipped. Это ожидание, не результат Maven.
+После hotfix пользователь подтвердил:
 
-## 10. Следующие этапы
+```text
+Tests run: 382, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+Четыре ручных проверки минимальной стратегии выявили дополнительное ограничение: Research Agent и Execution Agent создают разные истории сообщений. В `WorkspaceResearchResult` передаётся только текстовый summary, а не полный tool transcript. Поэтому повторное чтение между этими двумя независимыми Agent contexts не является повторным результатом внутри одной истории и не может быть устранено простым указателем без передачи исходного содержимого в новый контекст. Не добавлять полное копирование research transcript только ради deduplication: оно само увеличило бы входной контекст Execution Agent. Это ограничение явно учитывается в проектировании tool-result deduplication.
+
+## 10. Stage 5 — tool result deduplication
+
+**Статус: PREPARED — ожидает Maven suite на Java 25 и ручной проверки в рамках одной истории Agent.**
+
+Цель — сокращать объём сериализованной истории, передаваемой модели, когда в рамках одной истории Agent повторно выполняется тот же read-only tool call и получает абсолютно идентичный результат. Сам tool call всё равно выполняется заново; дедупликация не является кэшем файловой системы и не пропускает чтение с диска.
+
+Реализация:
+
+- `ToolCapability.supportsResultDeduplication()` включает только `READ_WORKSPACE` и `READ_GIT`. `WRITE_WORKSPACE`, `DELETE_WORKSPACE`, `RUN_BUILD` и `REQUEST_SCOPE_EXTENSION` исключены.
+- `ToolRegistry.supportsResultDeduplication(toolName)` передаёт эту политику в Agent Loop на основании capability зарегистрированного инструмента.
+- `ToolResultDeduplicator` ищет в текущей истории более ранний результат той же функции с точно равными аргументами и сравнивает его с новым фактическим результатом.
+- При полном совпадении новое tool-result сообщение заменяется коротким `[HARNESS_TOOL_RESULT_REFERENCE:<toolCallId>]` с указанием повторно использовать прежний результат.
+- Изменившееся содержимое, другие аргументы/tool name, отсутствующий в текущей истории исходный результат, усечённый результат, предыдущий tool failure и совпадающий с текущим call ID не становятся источником ссылки.
+- `ConversationCompactor` не менялся. Перед передачей compacted history Agent проверяет references: если compaction удалил исходное сообщение с результатом, pointer раскрывается обратно в полное содержимое и контекст повторно compaction-ится. Модель не должна получить ссылку на результат, которого больше нет в её текущей истории.
+- Дедупликация локальна для одного экземпляра Agent/его текущей истории. Она не пересекает границу между отдельными Research Agent и Execution Agent.
+
+Добавлено **16 тестовых методов** на уровне дедупликатора и Agent Loop: точное совпадение, changed content, разные аргументы/tool names, недоступные capability, усечённые и ошибочные результаты, отсутствие источника в активной истории, восстановление после compaction и повторное физическое выполнение инструмента. При базовом подтверждённом suite в 382 теста ожидается 398 tests, 0 failures, 0 errors, 1 skipped; это прогноз, а не фактический Maven результат.
+
+**Ограничение:** повторное чтение в логах, которое выполняется сначала отдельным Research Agent, а затем отдельным Execution Agent, эта доработка не устраняет. У этих экземпляров разные истории. Простое копирование полного research transcript в Execution переместило бы передачу полного содержимого в начало этой фазы, но само по себе не уменьшило бы суммарное число переданных токенов. Эта проверка остаётся отдельной архитектурной проблемой, не закрытой локальным дедупликатором.
+
+Maven suite на Java 25 ещё не запускался. Ручная проверка должна отдельно проверить два одинаковых read-only вызова внутри одной истории Agent, изменение содержимого между вызовами, исключение write/Maven и поведение при context compaction. `pom.xml`, версия приложения и зависимости не менялись.
+
+---
+
+## 11. Следующие этапы
 
 | Этап | Содержание | Статус |
 |---|---|---|
@@ -174,7 +206,8 @@ BUILD SUCCESS
 | Session Plan 2 | Переиспользование утверждённого плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
 | Session Plan 3 | Maven в PLAN/AGENT research | DONE — ручной PLAN/AGENT E2E подтверждён |
 | Session Plan 4 | Динамическое расширение файлового scope с `ALLOW` | DONE — 372 tests green; ручные allow/reject/persistence подтверждены |
-| Console Upgrade 5 | ConsoleInput, approval timeout 10 минут, минимально необходимое исследование | ConsoleInput: 379 tests green; research refinement: hotfix prepared after a 382-test run with 4 failures; manual timeout E2E pending |
-| Gate 6 | Исправления отчётности/research summary, документация, интеграционные и ручные проверки | NOT STARTED |
+| Console Upgrade 5 | ConsoleInput, approval timeout 10 минут, минимально необходимое исследование | ConsoleInput: 379 tests green; research refinement: 382 tests green; manual timeout E2E pending |
+| Tool result deduplication | Сокращение повторных read-only tool outputs внутри одной Agent history | PREPARED — Maven/manual pending |
+| Gate 6 | Исправления отчётности/research summary, документация, интеграционные и ручные проверки | NOT PASSED |
 
-`pom.xml`, версия приложения и зависимости не изменялись. Первый полный Maven suite для research-efficiency refinement запускался пользователем (382 tests, 4 failures); повторный прогон после hotfix ещё не предоставлен. Полный Gate 6 остаётся `NOT PASSED`.
+`pom.xml`, версия приложения и зависимости не изменялись. Полный Gate 6 остаётся `NOT PASSED`.

@@ -3,6 +3,7 @@ package harness.agent;
 import harness.agent.budget.TaskBudget;
 import harness.agent.context.ContextManager;
 import harness.agent.context.ConversationCompactor;
+import harness.agent.context.ToolResultDeduplicator;
 import harness.agent.event.AgentExecutionEvent;
 import harness.agent.event.AgentExecutionListener;
 import harness.agent.planning.AgentPlan;
@@ -42,6 +43,7 @@ public class Agent {
     private final AgentExecutionListener executionListener;
     private final ContextManager contextManager;
     private final ConversationCompactor conversationCompactor;
+    private final ToolResultDeduplicator toolResultDeduplicator;
     private final TaskBudget taskBudget;
     private final ChatClient compactionClient;
 
@@ -111,6 +113,7 @@ public class Agent {
             }
         };
         this.conversationCompactor = new ConversationCompactor(this.contextManager);
+        this.toolResultDeduplicator = new ToolResultDeduplicator();
         if (maxIterations <= 0) {
             throw new IllegalArgumentException("maxIterations must be greater than zero");
         }
@@ -153,8 +156,7 @@ public class Agent {
 
         for (int iteration = 1; iteration <= maxIterations; iteration++) {
             taskBudget.checkTimeLimit("Agent model request");
-            messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
-                    messages, compactionClient, model, toolDefinitions));
+            messages = new ArrayList<>(compactAgentHistory(messages, toolDefinitions));
             taskBudget.checkTimeLimit("Agent model request preparation");
 
             ChatRequest request = new ChatRequest(model, messages, false, toolDefinitions);
@@ -194,15 +196,14 @@ public class Agent {
             }
 
             taskBudget.checkTimeLimit("Agent tool dispatch preparation");
-            messages = new ArrayList<>(conversationCompactor.compactAgentHistory(
-                    messages, compactionClient, model, toolDefinitions));
+            messages = new ArrayList<>(compactAgentHistory(messages, toolDefinitions));
             contextManager.validateRequest(
                     new ChatRequest(model, messages, false, toolDefinitions), "Agent tool dispatch");
             taskBudget.reserveToolCalls(toolCalls, "Agent tool dispatch");
 
             for (ToolCall toolCall : toolCalls) {
                 taskBudget.checkTimeLimit("Agent tool dispatch");
-                ToolExecution execution = executeToolCall(toolCall, iteration);
+                ToolExecution execution = executeToolCall(toolCall, iteration, messages);
                 if (execution.operationExecuted()) {
                     executedToolNames.add(toolCall.function().name());
                 }
@@ -212,7 +213,29 @@ public class Agent {
         throw new IllegalStateException("Agent finished unexpectedly");
     }
 
-    private ToolExecution executeToolCall(ToolCall toolCall, int iteration) {
+    /**
+     * Compacts history while ensuring every retained result reference still points to a full result
+     * in the same context. If compaction removes a referenced source, the short reference is expanded
+     * and compaction is retried under the normal context budget.
+     */
+    private List<ChatMessage> compactAgentHistory(
+            List<ChatMessage> messages,
+            List<ToolDefinition> toolDefinitions
+    ) throws IOException {
+        List<ChatMessage> candidate = messages;
+        for (int attempt = 0; attempt <= messages.size(); attempt++) {
+            List<ChatMessage> compacted = conversationCompactor.compactAgentHistory(
+                    candidate, compactionClient, model, toolDefinitions);
+            List<ChatMessage> restored = toolResultDeduplicator.restoreDanglingReferences(compacted);
+            if (restored.equals(compacted)) {
+                return compacted;
+            }
+            candidate = restored;
+        }
+        throw new IOException("Could not preserve tool-result references while compacting Agent history");
+    }
+
+    private ToolExecution executeToolCall(ToolCall toolCall, int iteration, List<ChatMessage> messages) {
         if (toolCall == null || toolCall.function() == null) {
             throw new IllegalArgumentException("Invalid tool call received from LLM");
         }
@@ -229,8 +252,17 @@ public class Agent {
         ));
 
         try {
-            String result = contextManager.limitToolResult(
-                    toolRegistry.execute(toolCall, toolPolicy, taskBudget.cancellationToken()));
+            String rawResult = toolRegistry.execute(toolCall, toolPolicy, taskBudget.cancellationToken());
+            String deduplicatedResult = toolResultDeduplicator.deduplicate(
+                    toolCall,
+                    rawResult,
+                    messages,
+                    toolRegistry.supportsResultDeduplication(function.name())
+            );
+            String safeResult = ToolResultDeduplicator.referencedToolCallId(deduplicatedResult) != null
+                    && deduplicatedResult.length() > contextManager.maxToolResultChars()
+                    ? rawResult : deduplicatedResult;
+            String result = contextManager.limitToolResult(safeResult);
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations, toolCall.id(),
                     function.name(), summary, arguments, result, true, Instant.now())
@@ -245,8 +277,8 @@ public class Agent {
             // it as APPROVAL_REJECTED, but do not count the underlying operation as executed.
             publish(new AgentExecutionEvent(
                     sessionId, AgentExecutionEvent.Type.TOOL_COMPLETED, iteration, maxIterations, toolCall.id(),
-                    function.name(), summary, arguments, result, true, Instant.now())
-            );
+                    function.name(), summary, arguments, result, true, Instant.now()
+            ));
             return new ToolExecution(result, false);
         } catch (RuntimeException exception) {
             String errorMessage = exception.getMessage() != null

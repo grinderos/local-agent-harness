@@ -28,4 +28,9 @@ public enum ToolCapability {
             default -> throw new IllegalArgumentException("Tool capability is not declared for tool: " + toolName);
         };
     }
+
+    /** Only pure workspace and Git inspection results are eligible for response deduplication. */
+    public boolean supportsResultDeduplication() {
+        return this == READ_WORKSPACE || this == READ_GIT;
+    }
 }
