@@ -1,10 +1,10 @@
 # Дополнение к DEVELOPMENT_PLAN.md — Maven во время PLAN research
 
-**Применяется к:** `feature/session-plan`  
-**Базовый HEAD:** `facc2003ae132634234d0b222814f2040525f3b6`  
-**Дата:** 2026-12-19
+**Применяется к:** `feature/session-plan` и последующим веткам, содержащим Session Plan lifecycle  
+**Базовый HEAD исходной реализации:** `facc2003ae132634234d0b222814f2040525f3b6`  
+**Уточнение:** research efficiency refinement на `feature/console-upgrade`
 
-Это дополнение является нормативным уточнением к разделу **4. PLAN — исследование и планирование без изменений** и чек-листу **Этапа 6 — Gate** в `DEVELOPMENT_PLAN.md`. Оно устраняет противоречие с утверждённым `SESSION_PLAN_FEATURE_PLAN.md`.
+Это дополнение является нормативным уточнением к разделу **4. PLAN — исследование и планирование без изменений** и чек-листу **Этапа 6 — Gate** в `DEVELOPMENT_PLAN.md`.
 
 ## Уточнённая семантика PLAN
 
@@ -24,14 +24,19 @@ PLAN остаётся режимом исследования и планиро�
 
 ## Отчётность и критерии проверки
 
-Каждый вызов Maven во время Research фиксируется в `TaskExecutionReport` с фазой `WORKSPACE_RESEARCH`. Учитываются одобрение/отказ, результат процесса, exit code, timeout и validation status. Успешное завершение research по-прежнему требует хотя бы одного фактически выполненного workspace read/search tool: Maven не заменяет исследование проекта.
+Каждый вызов Maven во время Research фиксируется в `TaskExecutionReport` с фазой `WORKSPACE_RESEARCH`. Учитываются одобрение/отказ, результат процесса, exit code, timeout и validation status.
 
-Для завершения Stage 3 требуются:
+Research обязан использовать релевантные workspace evidence tools. Evidence может быть получено чтением/поиском файлов, Git status/diff либо Maven. Для задачи, где пользователь просит только выполнить build/test и сообщить результат, Maven result сам по себе является достаточным evidence — дополнительные чтения не требуются. Если пользователь просит диагностировать или исправить проблему в исходном коде, Research Agent после Maven output должен прочитать только failing test и непосредственно связанный production file; дополнительные файлы — при конкретной необходимости. Если пользователь явно просит полный scan/audit/inventory, допускается широкий обзор проекта.
+
+## Критерии проверки
 
 1. `ToolPolicy` разрешает `RUN_BUILD` в PLAN, но запрещает workspace write/delete; CHAT не получает инструменты.
 2. Tool definitions включают `maven` в Research, а write/delete tools отсутствуют и блокируются при прямом dispatch.
 3. Отказ от `RUN` не запускает Maven subprocess.
 4. Одобренный Maven-вызов отражается в execution report с фазой `WORKSPACE_RESEARCH` и корректным validation status.
-5. Пользователь подтверждает полный Maven suite на Java 25.
+5. Явно запрошенный Maven/test выполняется первым tool call research-фазы, до directory listing/search/file reads.
+6. Maven-only verification допускает итог без file reads; кодовая диагностика после Maven использует только файлы из ошибки/теста и прямые зависимости.
+7. Явно запрошенный полный scan допускает repository-wide исследование; без такого запроса broad scan не выполняется.
+8. Пользователь подтверждает полный Maven suite на Java 25 и ручной end-to-end прогон.
 
-Для прохождения общего Gate 6 дополнительно нужен ручной end-to-end прогон с реальным Maven subprocess и проверкой файлового scope. Сам Stage 3 не переводит Gate 6 в `PASSED`.
+Сам Stage 3 и research-efficiency refinement не переводят Gate 6 в `PASSED`.

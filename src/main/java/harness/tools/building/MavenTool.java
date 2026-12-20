@@ -7,6 +7,7 @@ import harness.execution.CommandExecutor;
 import harness.model.FunctionDefinition;
 import harness.model.ToolDefinition;
 import harness.tools.AgentTool;
+import harness.tools.ToolExecutionRejectedException;
 import harness.workspace.WorkspacePathResolver;
 
 import java.io.IOException;
@@ -104,7 +105,7 @@ public class MavenTool implements AgentTool {
                 goal, String.join(" ", command), workingDirectory, timeout);
         if (!approvalHandler.requestApproval(approvalRequest)) {
             cancellationToken.throwIfCancellationRequested();
-            return "Maven execution cancelled by user.";
+            throw new ToolExecutionRejectedException("Maven execution cancelled by user.");
         }
 
         cancellationToken.throwIfCancellationRequested();

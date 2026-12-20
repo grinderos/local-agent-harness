@@ -45,6 +45,12 @@ public class ToolRegistry {
                 .toList();
     }
 
+    /** Returns whether the registered tool is a pure inspection operation whose result may be deduplicated. */
+    public boolean supportsResultDeduplication(String toolName) {
+        RegisteredTool registeredTool = tools.get(toolName);
+        return registeredTool != null && registeredTool.capability().supportsResultDeduplication();
+    }
+
     public String execute(ToolCall toolCall, ToolPolicy policy) {
         return execute(toolCall, policy, CancellationToken.none());
     }

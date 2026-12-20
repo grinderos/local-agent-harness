@@ -4,6 +4,7 @@ import harness.application.approval.ApprovalRequest;
 import harness.application.approval.ApprovalType;
 import harness.common.StubCommandExecutor;
 import harness.execution.CommandExecutor;
+import harness.tools.ToolExecutionRejectedException;
 import harness.workspace.WorkspacePathResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,9 +69,12 @@ class MavenToolTest {
                 request -> false
         );
 
-        String result = rejectingTool.execute(Map.of("goal", "test"));
+        ToolExecutionRejectedException exception = assertThrows(
+                ToolExecutionRejectedException.class,
+                () -> rejectingTool.execute(Map.of("goal", "test"))
+        );
 
-        assertTrue(result.contains("cancelled"));
+        assertTrue(exception.getMessage().contains("cancelled"));
         assertEquals(0, commandExecutor.getCalls());
     }
 
@@ -78,9 +82,12 @@ class MavenToolTest {
     void shouldDenyExecutionWhenNoApprovalHandlerWasConfigured() {
         MavenTool denyByDefault = new MavenTool(new WorkspacePathResolver(tempDir), commandExecutor);
 
-        String result = denyByDefault.execute(Map.of("goal", "compile"));
+        ToolExecutionRejectedException exception = assertThrows(
+                ToolExecutionRejectedException.class,
+                () -> denyByDefault.execute(Map.of("goal", "compile"))
+        );
 
-        assertTrue(result.contains("cancelled"));
+        assertTrue(exception.getMessage().contains("cancelled"));
         assertEquals(0, commandExecutor.getCalls());
     }
 

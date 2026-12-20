@@ -1,147 +1,176 @@
 # Local Agent Harness — журнал реализации
 
-**Последнее обновление:** 2026-12-19  
-**Рабочая ветка:** `feature/session-plan`  
-**Базовый HEAD для Stage 4:** `22d13a9c1c4527e40d011419cfc7bcbb7321710c`  
-**Версия проекта:** `1.8.2`  
+**Последнее обновление:** 2026-12-20  
+**Рабочая ветка:** `feature/tool-call-deduplicator`  
+**Проверенный HEAD:** `d1c7bb15a86dbec4ea3dd7a743947ba7fdfa2648`  
+**Версия проекта в `pom.xml`:** `1.8.8`  
 **Java release:** `25`  
-**Build tool:** Maven 3.9.6  
+**Build tool:** Maven `3.9.6`  
 **JSON:** Jackson `2.18.12`  
 **Tests:** JUnit Jupiter `5.10.2`
 
+> Этот документ отражает состояние ветки и результаты, подтверждённые пользователем. Изменения документа подготовлены отдельно и не записаны в GitHub.
+
 ## 1. Подтверждённая база
 
-Пользователь подтвердил полный Maven suite после Stage 1:
+Пользователь подтвердил следующие полные Maven suite на Java 25:
+
+| Этап / изменение | Результат |
+|---|---:|
+| Stage 4 — базовый workspace/Agent workflow | 245 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.1 — context budgets | 257 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.2 — safe history compaction | 270 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.3 — task budgets / loop protection | 286 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.4 — cancellation | 300 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.5 — structured task results | 313 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.6 — workflow integration tests | 320 tests, 0 failures, 0 errors, 1 skipped |
+| Session Plan Stage 1 | 341 tests, 0 failures, 0 errors, 1 skipped |
+| Session Plan Stage 2 | 354 tests, 0 failures, 0 errors, 1 skipped |
+| Dynamic approved file-scope extension | 372 tests, 0 failures, 0 errors, 1 skipped |
+| ConsoleInput / approval timeout implementation | 379 tests, 0 failures, 0 errors, 1 skipped |
+| Research-efficiency hotfix | 382 tests, 0 failures, 0 errors, 1 skipped |
+| Tool result deduplication | 398 tests, 0 failures, 0 errors, 1 skipped |
+| Task context continuity / research-only completion | **407 tests, 0 failures, 0 errors, 1 skipped** |
+
+Последний результат подтверждён пользователем:
 
 ```text
-Tests run: 341, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 407, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Пользователь подтвердил полный Maven suite после Stage 2 и соответствующего hotfix:
+После Session Plan Stage 3 пользователь также подтвердил ручной E2E: PLAN запросил `RUN` и показал `BUILD FAILED`; затем AGENT запросил `APPROVE`, изменил разрешённый файл, отдельно запросил `RUN` и получил `BUILD SUCCESS`.
 
-```text
-Tests run: 354, Failures: 0, Errors: 0, Skipped: 1
-BUILD SUCCESS
-```
+**Gate 6 остаётся `NOT PASSED`.** Успешный Maven suite и отдельные ручные сценарии не заменяют полный Gate checklist.
 
-После Stage 3 пользователь сообщил, что повторный прогон hotfix прошёл нормально, и предоставил ручной E2E-протокол на отдельном Maven fixture: PLAN запросил `RUN`, получил и сохранил результат `BUILD FAILED`; затем AGENT запросил `APPROVE`, изменил разрешённый файл, отдельно запросил `RUN` и завершил проверку с `BUILD SUCCESS`. Точный итоговый счётчик полного Maven suite после Stage 3 в сообщении не указан.
+## 2. Текущий статус этапов
 
-Gate 6 в целом остаётся `NOT PASSED`: предстоит проверить динамическое расширение файлового scope, approval timeout и полный набор Gate-сценариев.
-
-| Область | Статус | Комментарий |
+| Область | Статус | Подтверждение / остаток |
 |---|---|---|
-| Stage 4 — базовый workspace/Agent workflow | DONE | 245 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.1 — context budgets | DONE | 257 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.2 — safe history compaction | DONE | 270 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.3 — task budgets / loop protection | DONE | 286 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.4 — cancellation | DONE | 300 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.5 — structured task results | DONE | 313 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.6 — workflow integration tests | DONE | 320 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 1 — session plan state | DONE | 341 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 2 — session plan reuse and transcript context | DONE | 354 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 3 — Maven in PLAN/AGENT research | DONE | Пользователь подтвердил hotfix и ручной PLAN/AGENT Maven E2E; точный полный suite count не сообщён |
-| Stage 4 — dynamic approved file-scope extension | DONE | 372 tests, 0 failures, 0 errors, 1 skipped; ручной E2E allow/reject/persistence подтверждён |
-| Gate 6 — readiness | NOT PASSED | Нужны ручные проверки file scope, approval timeout и полный Gate checklist |
+| Stage 4 — базовый workspace/Agent workflow | DONE | 245 tests green |
+| Stage 5.1 — context budgets | DONE | 257 tests green |
+| Stage 5.2 — safe history compaction | DONE | 270 tests green |
+| Stage 5.3 — task budgets / loop protection | DONE | 286 tests green |
+| Stage 5.4 — cancellation | DONE | 300 tests green |
+| Stage 5.5 — structured task results | DONE | 313 tests green |
+| Stage 5.6 — workflow integration tests | DONE | 320 tests green |
+| Session Plan Stage 1–2 | DONE | 341 / 354 tests green |
+| Session Plan Stage 3 — Maven in PLAN/AGENT research | DONE | Ручной PLAN/AGENT Maven E2E подтверждён |
+| Session Plan Stage 4 — dynamic approved file-scope extension | DONE | 372 tests; ALLOW/CANCEL/persistence подтверждены |
+| ConsoleInput — approval timeout | MANUAL PARTIAL | 379 tests green; полный 10-минутный timeout вручную подтверждён; сохранение следующей строки после timeout отдельно не проверено |
+| Research efficiency | MANUAL PARTIAL | 382 tests green; Maven-first и targeted research продемонстрированы; все сценарии минимального исследования не закрыты |
+| Tool result deduplication | MANUAL PARTIAL | 398-test milestone подтверждён; повторное чтение внутри Research возвращает pointer |
+| Task context continuity / research-only | MAVEN PASSED; MANUAL PARTIAL | 407 tests green; research-only сценарий A пройден; межфазная дедупликация Research → Execution отдельно не подтверждена |
+| Gate 6 — readiness | NOT PASSED | Открыты TaskExecutionReport aggregation, исторический context freshness и оставшиеся ручные проверки |
 
-## 2. Согласованный scope ветки `feature/session-plan`
+## 3. Session Plan и безопасность
 
-Пользователь утвердил следующие доработки:
+Подтверждённые правила:
 
-1. Сессия владеет активным планом; PLAN создаёт черновик, AGENT утверждает его при первом выполнении и переиспользует дальше.
-2. `/plan new` и `/plan update` управляют созданием новой редакции или обновлением плана на основании истории.
-3. Agent получает историю сессии, исходную задачу, актуальный план и результаты предыдущих задач; ContextManager/ConversationCompactor сохраняют важные сведения при сжатии контекста.
-4. Maven разрешается в PLAN/AGENT во время исследования, но каждый запуск требует `RUN`.
-5. Дополнительные файлы разрешаются только отдельным запросом Agent и подтверждением `ALLOW`; общий лимит scope — 32 файла.
-6. Approval timeout — 10 минут; ввод должен читаться через единый ConsoleInput без потери строк после timeout.
+1. Сессия владеет активным планом; PLAN создаёт draft, AGENT утверждает его при первом выполнении и переиспользует согласно lifecycle-командам.
+2. `/plan new` и `/plan update` предназначены для новой редакции или обновления плана на основании истории.
+3. Дополнительные файлы разрешаются только отдельным запросом Agent и подтверждением `ALLOW`; общий лимит scope — 32 файла.
+4. Workspace path validation и ToolPolicy остаются техническими границами безопасности.
+5. Maven разрешается в PLAN/AGENT только после отдельного `RUN`. Maven plugins и project build code могут иметь побочные эффекты; PLAN запрещает Harness write/delete tools, но не делает Maven read-only.
+6. Approval timeout — 10 минут; ввод читается через единый `ConsoleInput`.
+7. Исследование должно быть минимально необходимым; полный scan выполняется только по явной просьбе.
 
-Полная спецификация: `SESSION_PLAN_FEATURE_PLAN.md`. Нормативные уточнения к общей дорожной карте: `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md` и `DEVELOPMENT_PLAN_STAGE4_ADDENDUM.md`.
+Нормативные документы: `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE4_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE5_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE5_TASK_CONTEXT_ADDENDUM.md` и `DEVELOPMENT_PLAN_GATE6_ADDENDUM.md`.
 
-## 3. Этап 1 — SessionPlanState
+## 4. Результаты последних ручных проверок
 
-**Статус: DONE — Maven suite на 341 тест подтверждён пользователем.**
+### 4.1. Tool result deduplication и research-only completion
 
-Добавлено:
+Пользовательский сценарий с двумя последовательными `read_file` одного `Summarizer.java` прошёл:
 
-- `SessionPlanState` — неизменяемое состояние плана сессии: исходный запрос, план, статус `DRAFT`/`APPROVED`, номер редакции, результаты исследования, названия использованных read tools и история scope extensions.
-- `ChatSession.planState` — план является частью immutable session snapshot; сохранена source-compatible восьмиаргументная перегрузка конструктора.
-- `ChatSession.withMode`, `withModelSettings`, append message сохраняют план; смена workspace сбрасывает план и связанные права.
-- `SessionService.savePlanState`, `approveCurrentPlan`, `clearPlanState` — операции управления планом.
+- первое чтение вернуло полный файл;
+- второе физическое чтение вернуло `HARNESS_TOOL_RESULT_REFERENCE` на первый результат;
+- Research сформировал правильный ответ;
+- задача завершилась без `APPROVE`, без Execution и без изменения файлов.
 
-Подтверждённый результат пользователя: 341 тест, 0 failures, 0 errors, 1 skipped; `BUILD SUCCESS`.
+Это подтверждает дедупликацию внутри одной истории Agent и research-only completion.
 
-## 4. Этап 2 — повторное использование плана и история сессии
+### 4.2. Диагностика, исправление и повторный Maven
 
-**Статус: DONE — Maven suite на 354 теста подтверждён пользователем.**
+Ручной E2E на тестовом проекте подтвердил:
 
-Добавлено:
+- явно запрошенный Maven был первым инструментальным действием после `RUN`;
+- после падения прочитаны failing test и непосредственно связанные production-файлы;
+- Planner предложил минимальное исправление;
+- после `APPROVE` Agent изменил только разрешённый файл;
+- повторный Maven после отдельного `RUN` завершился `BUILD SUCCESS`.
 
-- Сохранение PLAN результата как `DRAFT` в `ChatSession`; переход PLAN → AGENT не сбрасывает draft.
-- Первое выполнение в AGENT запрашивает `APPROVE`; после подтверждения план сохраняется как `APPROVED`.
-- Обычные последующие сообщения AGENT используют сохранённые план и research без повторного workspace research, Planner и plan approval.
-- `/plan new` и `/plan update` ставят одноразовую команду для следующего непустого `/send`; команды обрабатывает Application Layer.
-- Новая редакция плана не заменяет последнюю утверждённую до принятия; отклонение восстанавливает прежний план и scope.
-- Planner и Agent получают историю сессии, исходную задачу и структурированные результаты предыдущих задач.
-- `ConversationCompactor` безопасно ограничивает историю, сохраняя исходный transcript сессии.
+Затем по отдельной просьбе пользователя был исправлен `Multiplier`: `num / mult` заменено на `num * mult`, обновлено ожидаемое значение теста с `2` на `8`, Maven завершился успешно.
 
-Подтверждённый результат пользователя: 354 теста, 0 failures, 0 errors, 1 skipped; `BUILD SUCCESS`.
+### 4.3. Динамическое расширение scope и timeout
 
-## 5. Этап 3 — Maven в PLAN/AGENT research
+Пользователь запросил создание `Divider.java`. Harness запросил разрешение `ALLOW` на один дополнительный файл. После ожидания 10 минут approval завершился timeout, операция была отклонена, файл не был авторизован и не создавался.
 
-**Статус: DONE — пользователь подтвердил hotfix и приложил ручной E2E-протокол PLAN/AGENT.**
+Это подтверждает сам 10-минутный timeout и безопасный отказ при отсутствии подтверждения. В предоставленном логе после timeout не вводилась новая REPL-команда, поэтому сохранение/доставка следующей строки после timeout остаётся непроверенным вручную.
 
-Добавлено:
+В том же логе задача получила состояние `COMPLETED`, а execution report — `PARTIAL_SUCCESS` из-за отклонённого approval. Это не привело к несанкционированным изменениям, но пользовательский статус завершения и итог отчёта следует согласовать в рамках Gate 6 review.
 
-- `ToolPolicy.forMode(PLAN)` разрешает `RUN_BUILD`, сохраняя запрет `WRITE_WORKSPACE` и `DELETE_WORKSPACE`.
-- Maven доступен через отдельный ограниченный tool в PLAN/AGENT Research; каждый запуск требует `RUN`.
-- Approval предупреждает, что Maven plugins и project build code могут исполнять код проекта и изменять файлы workspace.
-- Maven tool execution и validation result записываются с фазой `WORKSPACE_RESEARCH`.
-- Пользовательский E2E-протокол подтвердил: PLAN — `RUN` → `BUILD FAILED` отображён в отчёте; AGENT — `APPROVE` плана → файл изменён в пределах scope → `RUN` → `BUILD SUCCESS`.
+## 5. Открытые Gate 6 blockers
 
-В исходном Maven-прогоне Stage 3 были три устаревших тестовых ожидания. Они исправлены отдельным hotfix без изменения production-кода Stage 3. Точный итоговый счётчик полного Maven suite после hotfix пользователь в сообщении не указал.
+### 5.1. Агрегация TaskExecutionReport
 
-## 6. Этап 4 — динамическое расширение файлового scope
+В задаче, где первый `mvn test` завершился `BUILD FAILED`, а повторный после исправления — `BUILD SUCCESS`, отчёт сохранил:
 
-**Статус: DONE — полный Maven suite и основные ручные E2E-сценарии подтверждены пользователем.**
+- `Outcome: PARTIAL_SUCCESS`;
+- обе validation attempts: `FAILED`, затем `PASSED`;
+- старую ошибку Maven в `Needs attention`.
 
-Подтверждённый результат пользователя на Java 25:
+История попыток должна сохраняться. Однако текущая валидация того же логического target должна определяться последней завершённой применимой проверкой. Успешный повтор не должен оставлять более ранний failure активным. Неудачная последняя попытка, напротив, должна оставаться актуальной. Разные Maven goals / test targets нельзя безусловно объединять.
 
-```text
-Tests run: 372, Failures: 0, Errors: 0, Skipped: 1
-BUILD SUCCESS
-```
+### 5.2. Исторический контекст и свежесть сведений
 
-Ручной E2E-протокол подтвердил одобренное расширение через `ALLOW`, отказ через `CANCEL` без изменения файлов, сохранение расширенного scope для следующей задачи той же сессии и отдельное подтверждение `RUN` для Maven. Лимит 32 файла покрыт автоматическими тестами; отдельного ручного прогона лимита в приложенном протоколе нет.
+В следующей задаче той же сессии Research Summary повторно содержал старый `BUILD FAILED` и старое описание кода, хотя файлы были исправлены, а повторный Maven прошёл.
 
-Подготовлено:
+Новый лог с задачей создания `Divider.java` также показал, что в контекст итогового ответа попадает старый Research Summary и старый approved plan, включая прежние сведения о `Summarizer`/`Multiplier`. Эти данные должны сохраняться как история, но не выдаваться за текущее состояние workspace или требования новой задачи.
 
-- Новый Agent-only tool `request_scope_extension` запрашивает ровно те дополнительные workspace-relative пути, которые нужны модели, и требует конкретное обоснование.
-- Перед запросом `ALLOW` все пути проверяются на допустимый формат, принадлежность workspace, отсутствие wildcard/`..`/`.git`, корректную файловую цель, дубликаты и лимит.
-- `WorkspaceChangeScope` становится динамическим и синхронизированным. Новые пути добавляются только после успешного пользовательского approval и успешного сохранения аудита.
-- `ApprovalType.EXTEND_FILE_SCOPE` использует точный токен `ALLOW`. Отклонение не меняет ни runtime scope, ни `SessionPlanState`.
-- `SessionPlanState.scopeExtensions` хранит утверждённые пути, причину и время подтверждения. Обновлённое состояние сохраняется в сессии сразу после согласия, до использования новых прав.
-- Общий предел первоначального и дополнительно разрешённого scope остаётся 32 файла. Новая редакция плана не наследует старые extensions.
-- Итоговый `TaskSnapshot.plan` отражает scope после расширений. Отказ `ALLOW` фиксируется как `APPROVAL_REJECTED` в execution report.
-- В реестре без session-state committer инструмент расширения не регистрируется — совместимые прямые вызовы fail closed.
+Нужно различать:
 
-Фактический результат полного suite: 372 теста, 0 failures, 0 errors, 1 skipped; `BUILD SUCCESS`. Расчёт `356 + 16` совпал с фактическим счётчиком.
+- актуальные факты текущей задачи;
+- последние подтверждённые проверки для текущего workspace/target;
+- исторические результаты предыдущих задач/попыток;
+- активную редакцию session plan и контекст конкретной новой задачи.
 
-## 7. Замечания по результатам ручного Stage 4 E2E
+### 5.3. Оставшиеся ручные проверки перед Gate 6
 
-1. **Агрегация validation в TaskExecutionReport.** В нескольких задачах первый запуск Maven завершился `BUILD FAILED`, после исправления повторный запуск завершился `BUILD SUCCESS`, но итог остался `PARTIAL_SUCCESS`, а первоначальная ошибка продолжила отображаться в `Needs attention`. История попыток должна сохраняться, однако финальный статус и активные замечания должны учитывать последнюю validation по соответствующей проверке. Исправить до Gate 6.
-2. **Устаревший research-контекст в продолжениях сессии.** В последующих задачах итоговый `Research Summary` повторял прежний `BUILD FAILED` по `Summarizer.add`, хотя код уже был исправлен и более поздний `mvn test` прошёл. Исторический результат нужно явно маркировать как предыдущую попытку и не выдавать его за актуальное состояние workspace.
+- межфазная дедупликация: Research читает файл, Execution после approval повторно читает неизменившийся файл и получает pointer на результат Research;
+- изменившийся между Research и Execution файл возвращает полный новый результат;
+- после 10-минутного approval timeout следующая строка `/help` остаётся в очереди и обрабатывается REPL;
+- неправильный approval token и EOF безопасно отклоняют операцию;
+- финальная проверка статусов `COMPLETED` / `PARTIAL_SUCCESS` / `FAILED` для отказанного approval;
+- полный Gate 6 end-to-end checklist.
 
-Эти замечания не блокируют приёмку Stage 4 scope extension, но должны быть закрыты и проверены в рамках Stage 6 / Gate 6.
+## 6. Следующий этап — Task Execution Reporting & Historical Context
 
-## 8. Следующие этапы
+**Статус: PLANNED — следующий этап разработки.** Спецификация и критерии приёмки находятся в `DEVELOPMENT_PLAN_GATE6_ADDENDUM.md`.
 
-| Этап | Содержание | Статус |
-|---|---|---|
-| 1 | SessionPlanState и хранение плана в ChatSession | DONE — 341 tests green |
-| 2 | Переиспользование утверждённого плана, история Agent, `/plan new`, `/plan update` | DONE — 354 tests green |
-| 3 | Maven в PLAN/AGENT research | DONE — ручной PLAN/AGENT E2E подтверждён |
-| 4 | Динамическое расширение файлового scope с `ALLOW` | DONE — 372 tests green; ручные allow/reject/persistence подтверждены |
-| 5 | ConsoleInput и timeout approval 10 минут | NOT STARTED |
-| 6 | Общая документация, интеграционные и ручные проверки | NOT STARTED |
+Основные работы:
 
-`pom.xml`, версия приложения и зависимости не изменялись. Обнаруженные замечания к агрегации validation и актуальности research summary зафиксированы выше; production-код для их исправления в рамках приёмки Stage 4 не менялся.
+1. Исправить агрегацию `TaskExecutionReport`: сохранить все попытки, вычислять актуальный результат по логическому target проверки, корректно строить `Needs attention` и итог `Outcome`.
+2. Разделить текущие сведения и исторические summaries с явной provenance (task ID, validation attempt, timestamp, workspace/target). Старый failure не должен выглядеть актуальным после успешной повторной проверки.
+3. Проверить границы session plan и task context при продолжении работы и при новой независимой задаче.
+4. Добавить unit/integration tests на `FAILED → fix → PASSED`, обратный порядок, разные validation targets, следующую задачу с устаревшей историей и отказ approval по timeout.
+5. После исправлений выполнить полный Maven suite на Java 25.
+6. Повторить оставшиеся ручные проверки и Gate 6 review.
+
+## 7. Решение о Gate 6
+
+Gate 6 остаётся `NOT PASSED`, пока:
+
+- открытые дефекты 5.1 и 5.2 не исправлены и не покрыты тестами;
+- полный Maven suite после исправлений не подтверждён пользователем;
+- межфазная передача контекста и оставшиеся проверки ConsoleInput не подтверждены;
+- не пройден полный end-to-end checklist из `DEVELOPMENT_PLAN.md` с учётом нормативных addenda.
+
+После Gate 6 можно переходить к Stage 7 — Persistence и восстановление сессий. Desktop UI (Stage 8), Packaging (Stage 9) и Multi-workspace (Stage 10) остаются последующими этапами.
+
+## 8. Документы и их актуальность
+
+- `DEVELOPMENT_PLAN.md` — основной roadmap. В части Maven в PLAN его старый текст должен читаться вместе с уточнением `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md`, которое разрешает Maven только после `RUN`.
+- `DEVELOPMENT_PLAN_STAGE5_TASK_CONTEXT_ADDENDUM.md` — актуальная спецификация общего task transcript и research-only completion; статус обновлён по результатам 407 тестов и ручного сценария A.
+- `DEVELOPMENT_PLAN_STAGE5_ADDENDUM.md` — сохранять как сводный историко-технический документ Stage 5. Его исходный раздел о независимых Research/Execution histories superseded новым Task Context Addendum.
+- `SESSION_PLAN_FEATURE_PLAN.md` — исторический документ, привязанный к старой ветке/commit/version. Не использовать как актуальный статус. После переноса уникальных правил session-plan lifecycle в основной план или соответствующие addenda файл можно удалить.

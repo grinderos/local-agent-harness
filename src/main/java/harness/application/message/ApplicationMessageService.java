@@ -137,6 +137,14 @@ public final class ApplicationMessageService {
                         response, Optional.of(task.executionReport()));
             }
 
+            // A research-only result is a completed user-facing answer, not an empty plan draft.
+            if (task.plan() != null && !task.plan().requiresExecution()) {
+                String response = researchOnlyAnswer(task);
+                sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
+                return new SessionMessageResult(RunMode.PLAN, SessionMessageResult.Status.COMPLETED,
+                        response, Optional.of(task.executionReport()));
+            }
+
             SessionPlanState previous = session.planState();
             SessionPlanState nextState;
             if (previous == null) {
@@ -205,6 +213,10 @@ public final class ApplicationMessageService {
             if (task.plan() != null) {
                 response += "\n\nSession plan:\n" + task.plan().toPromptText();
             }
+        } else if (task.plan() != null && !task.plan().requiresExecution()) {
+            // No fake "approved plan" and no Execution section for an informational task.
+            status = SessionMessageResult.Status.COMPLETED;
+            response = researchOnlyAnswer(task);
         } else {
             status = SessionMessageResult.Status.COMPLETED;
             response = formatResearch(task)
@@ -214,6 +226,17 @@ public final class ApplicationMessageService {
 
         sessionService.appendMessage(session.id(), ChatMessage.assistant(response));
         return new SessionMessageResult(RunMode.AGENT, status, response, Optional.of(task.executionReport()));
+    }
+
+    private String researchOnlyAnswer(TaskSnapshot task) {
+        String answer = task.response();
+        if (answer == null || answer.isBlank()) {
+            answer = task.researchSummary();
+        }
+        if (answer == null || answer.isBlank()) {
+            answer = "Research completed, but no textual answer was produced.";
+        }
+        return answer;
     }
 
     private void appendFailureMessage(UUID sessionId, Exception exception) {

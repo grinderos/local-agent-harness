@@ -3,7 +3,7 @@ package harness.agent;
 import java.util.List;
 import java.util.Objects;
 
-/** Structured outcome of one Agent loop, including successfully dispatched tools. */
+/** Structured outcome of one Agent loop, including tool operations that actually ran. */
 public record AgentRunResult(
         String response,
         List<String> executedToolNames,

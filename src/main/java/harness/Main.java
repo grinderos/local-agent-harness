@@ -15,6 +15,7 @@ import harness.application.task.TaskManager;
 import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.console.ConsoleApplication;
+import harness.console.ConsoleInput;
 import harness.console.approval.ConsoleApprovalHandler;
 import harness.console.event.ConsoleEventPublisher;
 import harness.execution.ProcessCommandExecutor;
@@ -23,7 +24,6 @@ import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
 import java.time.Duration;
-import java.util.Scanner;
 
 /** Application bootstrap. Interactive behavior remains in the Console Frontend. */
 public final class Main {
@@ -42,47 +42,49 @@ public final class Main {
         SessionService sessionService = new SessionService(new InMemorySessionRepository(), appConfig);
         ChatClientProvider chatClientProvider = new ChatClientFactory();
 
-        Scanner scanner = new Scanner(System.in);
-        ApprovalHandler approvalHandler = new ConsoleApprovalHandler(scanner, System.out);
-        ConsoleEventPublisher eventPublisher = new ConsoleEventPublisher(System.out);
-        ProcessCommandExecutor commandExecutor = new ProcessCommandExecutor();
-        WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
-        ChatService chatService = new ChatService(
-                sessionService,
-                chatClientProvider,
-                ApplicationEventPublisher.noOp(),
-                contextManager
-        );
-        WorkspaceResearchService researchService = new WorkspaceResearchService(
-                chatClientProvider,
-                toolRegistryFactory,
-                appConfig.maxAgentIterations(),
-                eventPublisher,
-                contextManager
-        );
-        PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService, contextManager);
-        AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
-                chatClientProvider,
-                toolRegistryFactory,
-                appConfig.maxAgentIterations(),
-                eventPublisher,
-                contextManager
-        );
-        TaskManager taskManager = new TaskManager(
-                planTaskService,
-                agentTaskServiceFactory,
-                approvalHandler,
-                new InMemoryTaskRepository(),
-                eventPublisher,
-                taskBudgetSettings
-        );
-        ApplicationMessageService messageService = new ApplicationMessageService(
-                sessionService,
-                chatService,
-                taskManager
-        );
+        try (ConsoleInput consoleInput = new ConsoleInput(System.in)) {
+            ApprovalHandler approvalHandler = new ConsoleApprovalHandler(consoleInput, System.out);
+            ConsoleEventPublisher eventPublisher = new ConsoleEventPublisher(System.out);
+            ProcessCommandExecutor commandExecutor = new ProcessCommandExecutor();
+            WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
+            ChatService chatService = new ChatService(
+                    sessionService,
+                    chatClientProvider,
+                    ApplicationEventPublisher.noOp(),
+                    contextManager
+            );
+            WorkspaceResearchService researchService = new WorkspaceResearchService(
+                    chatClientProvider,
+                    toolRegistryFactory,
+                    appConfig.maxAgentIterations(),
+                    eventPublisher,
+                    contextManager
+            );
+            PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService, contextManager);
+            AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
+                    chatClientProvider,
+                    toolRegistryFactory,
+                    appConfig.maxAgentIterations(),
+                    eventPublisher,
+                    contextManager
+            );
+            TaskManager taskManager = new TaskManager(
+                    planTaskService,
+                    agentTaskServiceFactory,
+                    approvalHandler,
+                    new InMemoryTaskRepository(),
+                    eventPublisher,
+                    taskBudgetSettings
+            );
+            ApplicationMessageService messageService = new ApplicationMessageService(
+                    sessionService,
+                    chatService,
+                    taskManager
+            );
 
-        ConsoleApplication console = new ConsoleApplication(scanner, System.out, sessionService, messageService);
-        console.run();
+            ConsoleApplication console = new ConsoleApplication(
+                    consoleInput, System.out, sessionService, messageService);
+            console.run();
+        }
     }
 }
