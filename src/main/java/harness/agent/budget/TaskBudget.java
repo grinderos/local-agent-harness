@@ -100,6 +100,16 @@ public final class TaskBudget {
         return cancellationToken;
     }
 
+    /**
+     * Starts a new model-driven Agent phase while retaining the task-wide time and total-call
+     * budgets. Identical-call protection is local to one Agent loop, because Research and Execution
+     * are separate loops that may legitimately inspect the same path.
+     */
+    public synchronized void beginAgentPhase() {
+        cancellationToken.throwIfCancellationRequested();
+        identicalCallCounts.clear();
+    }
+
     /** Checks cancellation first, then the active-time deadline. */
     public synchronized void checkTimeLimit(String phase) throws TaskBudgetExceededException {
         if (phase == null || phase.isBlank()) {
@@ -145,7 +155,7 @@ public final class TaskBudget {
                 throw new TaskBudgetExceededException(
                         "Repeated identical tool-call limit exceeded during " + phase
                                 + " for tool '" + name + "': maximum " + maxIdenticalToolCalls
-                                + " occurrences. Possible model loop."
+                                + " occurrences within one Agent phase. Possible model loop."
                 );
             }
             pendingOccurrences.merge(fingerprint, 1, Integer::sum);

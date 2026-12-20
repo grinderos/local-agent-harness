@@ -134,6 +134,12 @@ public final class TaskManager {
                 AgentPlan plan = planTaskService.createPlan(
                         session, userTask, research, enrichedHistory, session.planState(), command, taskBudget);
                 task = save(task.withPlan(plan));
+                if (!plan.requiresExecution()) {
+                    task = save(task.withResponse(research.summary()));
+                    taskBudget.checkTimeLimit("research-only task completion");
+                    return finishTask(activeTask, task, TaskState.COMPLETED,
+                            "Research completed the requested work; no execution plan is required");
+                }
                 taskBudget.checkTimeLimit("plan completion");
                 return finishTask(activeTask, task, TaskState.COMPLETED, "Workspace research and plan completed");
             } catch (TaskCancelledException exception) {
@@ -150,10 +156,7 @@ public final class TaskManager {
         }
     }
 
-    /**
-     * Compatibility entry point. Production callers should pass the session transcript and the
-     * callback that persists state changes through SessionService.
-     */
+    /** Compatibility entry point. Production callers should pass the session transcript and the callback that persists state changes. */
     public TaskSnapshot executeAgentTask(ChatSession session, String userTask) throws IOException {
         return executeAgentTask(session, userTask, List.of(), null, ignored -> { });
     }
@@ -204,6 +207,13 @@ public final class TaskManager {
                             "Creating an implementation plan from workspace findings and session history");
                     plan = planTaskService.createPlan(
                             session, userTask, research, enrichedHistory, currentState, command, taskBudget);
+                    task = save(task.withPlan(plan));
+                    if (!plan.requiresExecution()) {
+                        task = save(task.withResponse(research.summary()));
+                        taskBudget.checkTimeLimit("research-only task completion");
+                        return finishTask(activeTask, task, TaskState.COMPLETED,
+                                "Research completed the requested work; plan approval and execution were skipped");
+                    }
                     if (currentState == null) {
                         candidateState = SessionPlanState.draft(
                                 userTask, plan, research.summary(), research.executedToolNames());
@@ -214,7 +224,6 @@ public final class TaskManager {
                         candidateState = currentState.newDraft(
                                 userTask, plan, research.summary(), research.executedToolNames());
                     }
-                    task = save(task.withPlan(plan));
                     planStateUpdater.accept(candidateState); // Persist the proposal before asking for approval.
                     approvalRequired = true;
                 } else {

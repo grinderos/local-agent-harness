@@ -7,8 +7,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Approved task plan. File mutations are restricted to the exact workspace-relative
+ * Agent execution plan. File mutations are restricted to the exact workspace-relative
  * paths listed in {@code allowedFileChanges}; an empty list means no file mutations.
+ * An empty steps list explicitly means the research phase already fulfilled the request and
+ * no execution phase is required.
  */
 public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
 
@@ -22,8 +24,8 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
     }
 
     public AgentPlan {
-        if (steps == null || steps.isEmpty()) {
-            throw new IllegalArgumentException("Plan must contain at least one step");
+        if (steps == null) {
+            throw new IllegalArgumentException("Plan steps must not be null");
         }
         if (steps.size() > MAX_STEPS) {
             throw new IllegalArgumentException("Plan must not contain more than " + MAX_STEPS + " steps");
@@ -46,6 +48,9 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
         if (allowedFileChanges.size() > MAX_ALLOWED_FILES) {
             throw new IllegalArgumentException("Plan must not authorize more than " + MAX_ALLOWED_FILES + " files");
         }
+        if (steps.isEmpty() && !allowedFileChanges.isEmpty()) {
+            throw new IllegalArgumentException("A research-only result cannot authorize file mutations");
+        }
 
         List<String> normalizedPaths = new ArrayList<>(allowedFileChanges.size());
         Set<String> uniquePaths = new HashSet<>();
@@ -59,8 +64,20 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
         allowedFileChanges = List.copyOf(normalizedPaths);
     }
 
-    /** Formats both the ordered steps and the exact file-mutation scope for user approval and Agent context. */
+    public static AgentPlan researchOnly() {
+        return new AgentPlan(List.of(), List.of());
+    }
+
+    public boolean requiresExecution() {
+        return !steps.isEmpty();
+    }
+
+    /** Formats the ordered steps and exact file-mutation scope for user approval and Agent context. */
     public String toPromptText() {
+        if (!requiresExecution()) {
+            return "No execution required: workspace research already fulfilled the request.\n"
+                    + "Files allowed to change: none";
+        }
         String stepsText = steps.stream()
                 .map(step -> step.id() + ". " + step.description())
                 .collect(Collectors.joining("\n"));
@@ -104,11 +121,11 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
                 throw new IllegalArgumentException("Step id must be positive");
             }
             if (description == null || description.isBlank()) {
-                throw new IllegalArgumentException("Step description must not be empty");
+                throw new IllegalArgumentException("Plan step description must not be empty");
             }
             description = description.trim();
             if (description.length() > 500) {
-                throw new IllegalArgumentException("Step description must not exceed 500 characters");
+                throw new IllegalArgumentException("Plan step description must not exceed 500 characters");
             }
         }
     }

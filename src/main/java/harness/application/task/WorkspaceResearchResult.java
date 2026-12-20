@@ -1,13 +1,21 @@
 package harness.application.task;
 
+import harness.agent.context.AgentConversationContext;
+
 import java.util.List;
 import java.util.Objects;
 
-/** Relevant workspace findings or verification evidence produced before a task plan is created. */
+/** Relevant workspace findings, evidence and shared Agent context produced before planning. */
 public record WorkspaceResearchResult(
         String summary,
-        List<String> executedToolNames
+        List<String> executedToolNames,
+        AgentConversationContext conversationContext
 ) {
+
+    /** Source-compatible constructor for callers that do not provide a prior Agent context. */
+    public WorkspaceResearchResult(String summary, List<String> executedToolNames) {
+        this(summary, executedToolNames, new AgentConversationContext());
+    }
 
     public WorkspaceResearchResult {
         if (summary == null || summary.isBlank()) {
@@ -18,5 +26,6 @@ public record WorkspaceResearchResult(
         if (executedToolNames.isEmpty()) {
             throw new IllegalArgumentException("Research must execute at least one relevant workspace evidence tool");
         }
+        Objects.requireNonNull(conversationContext, "Research conversation context must not be null");
     }
 }
