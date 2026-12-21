@@ -1,10 +1,10 @@
 # Local Agent Harness — журнал реализации
 
 **Последнее обновление:** 2026-12-21  
-**Рабочая ветка:** `feature/task-exec-reporting`  
-**Проверенный HEAD до документационной очистки:** `78a6d88c338fffe8ce1cdfaab838e326f4cea2b3`  
-**Текущий `develop`:** `2e0444c67974b9cefe792db85d3e1a6cd577b21e`  
-**Отношение веток:** feature ahead by 2, behind by 0; merge base = текущий HEAD `develop`  
+**Рабочая ветка:** `develop`  
+**Проверенный HEAD `develop` (код release-кандидата):** `c800114db404d2c420997edd5530293ec9d9b21d`  
+**Текущий HEAD `main` на момент проверки:** `54770f00686be79dafadb9222c1d4c6901561c1d`  
+**Отношение веток до этой документационной правки:** `develop` ahead by 49, behind by 0; merge base = HEAD `main`  
 **Версия проекта в `pom.xml`:** `1.9.0`  
 **Java release:** `25`  
 **Build tool:** Maven `3.9.6`  
@@ -17,27 +17,29 @@
 
 Gate 6 — готовность Core и Console к контролируемой разработке Harness локальной моделью — пройден. Пользователь подтвердил полный Maven suite на Java 25 и ручные end-to-end сценарии, перечисленные ниже.
 
-Последний подтверждённый полный suite после исправлений Task Execution Reporting:
+Последний подтверждённый полный Maven suite на текущем коде `develop`:
 
 ```text
 Tests run: 417, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Это подтверждение полного core/test suite. Отдельно требуется финальная release-проверка текущего HEAD `78a6d88`: после подтверждённого core suite в ветку добавлен следующий commit с обновлённым PolyStrata default model и конфигурацией Maven Shade Plugin. В предоставленных результатах нет однозначного подтверждения, что `mvn clean test` и сборка исполняемого JAR выполнялись уже после этого commit. Поэтому Gate 6 помечен PASSED, а проверка точного release HEAD остаётся последним условием перед merge.
+Дополнительно проверена release-упаковка версии `1.9.0`: собранный shaded JAR запускается через `java -jar`. При ручном запуске успешно проверены старт приложения, команда `/help` и штатное завершение через `/exit`.
+
+Gate 6 означает готовность к **контролируемой** разработке локальной моделью, а не автономное право менять архитектуру, Git или удалённый репозиторий. Архитектуру, безопасность, публичные контракты и крупные изменения продолжает проверять человек.
 
 ## 2. Проверенная конфигурация и изменения ветки
 
-На проверенном HEAD проекта:
+На текущем `develop`:
 
 - версия Maven artifact — `1.9.0`;
 - Java compiler release — `25`;
 - Jackson — `2.18.12`;
 - JUnit Jupiter — `5.10.2`;
-- добавлен `maven-shade-plugin` `3.5.1`, назначающий `harness.Main` в `Main-Class` для запуска JAR;
-- default PolyStrata model изменён на `qwen4-35b-a3b-ud-q4_k_xl`.
+- `maven-shade-plugin` версии `3.5.1` формирует исполняемый JAR с `Main-Class: harness.Main`;
+- default PolyStrata model — `qwen4-35b-a3b-ud-q4_k_xl`.
 
-Последний feature commit также добавил `dependency-reduced-pom.xml`. Это сгенерированный Maven Shade Plugin файл, содержащий старую версию `1.8.9`, тогда как актуальный `pom.xml` содержит `1.9.0`. Он не является исходным документом проекта и должен быть удалён из Git; путь добавлен в `.gitignore` в подготовленном комплекте.
+Сгенерированный `dependency-reduced-pom.xml` отсутствует в Git. Путь `/dependency-reduced-pom.xml` добавлен в `.gitignore`; файл не является исходным документом проекта и не должен коммититься.
 
 ## 3. Подтверждённая история автоматических проверок
 
@@ -104,7 +106,7 @@ E3 был выполнен в двух последовательных зада
 
 - `validations()` сохраняет все фактически выполненные Maven attempts.
 - `latestValidations()` и `supersededValidations()` выделяют последнюю попытку и заменённые попытки для каждого logical target.
-- Target различает Maven goal и optional test class; `clean` не создаёт отдельный target.
+- Target различает Maven goal и optional test class; `clean` не создаёт отдельного target.
 - Отказ/timeout `RUN` сохраняется как `APPROVAL_REJECTED`, но не превращается в фиктивный запуск Maven.
 - `Needs attention` строится по актуальным validation statuses и нерешённым non-Maven outcomes.
 - `TaskState.COMPLETED` и `CompletionReason.PARTIAL_SUCCESS` могут сосуществовать: workflow завершился, но часть пользовательского запроса не выполнена из-за отказа approval.
@@ -147,52 +149,38 @@ E3 был выполнен в двух последовательных зада
 2. В C2 итоговый текст модели противоречил tool trace. Для аудита фактических действий приоритет имеют tool trace и состояние workspace; качество сверки финального текста с trace может быть улучшено отдельно.
 3. В E3 задача с EOF была разделена на два запроса из-за сценария ручной проверки. Сам механизм EOF на `ALLOW` подтвердился.
 
-## 7. Подготовка к слиянию с develop
+## 7. Подготовка релизной версии 1.9.0
 
-### 7.1. Git topology
+### 7.1. Состояние Git
 
 На момент проверки:
 
-- `develop` = `2e0444c67974b9cefe792db85d3e1a6cd577b21e`;
-- `feature/task-exec-reporting` = `78a6d88c338fffe8ce1cdfaab838e326f4cea2b3`;
-- feature ahead by 2 commits, behind by 0;
-- merge base совпадает с текущим `develop`.
+- `develop` = `c800114db404d2c420997edd5530293ec9d9b21d`;
+- `main` = `54770f00686be79dafadb9222c1d4c6901561c1d`;
+- `develop` опережает `main` на 49 коммитов и не отстаёт от неё;
+- merge base совпадает с текущим HEAD `main`;
+- PR #16 (`feature/task-exec-reporting` → `develop`) уже слит.
 
-Таким образом, feature branch основана на актуальном `develop`; с точки зрения ancestry она подготовлена к merge. Фактическое слияние и push выполняет пользователь.
+Таким образом, `develop` содержит накопленные изменения разработки и готов к отдельному review/слиянию в `main`. Само слияние выполняет пользователь.
 
-### 7.2. Изменения последнего feature commit
+### 7.2. Проверка release-кандидата
 
-Второй commit feature branch:
+Пользователь подтвердил следующие проверки на текущем коде `develop`:
 
-- меняет default PolyStrata model ID на `qwen4-35b-a3b-ud-q4_k_xl`;
-- повышает project version с `1.8.9` до `1.9.0`;
-- добавляет `maven-shade-plugin` `3.5.1` с Main-Class `harness.Main`.
-
-Это отдельные настройки модели/упаковки, не часть логики Gate 6. Их следует сохранить как намеренные изменения, но проверить на текущем HEAD.
-
-### 7.3. Обязательные проверки точного HEAD перед merge
-
-1. Удалить сгенерированный и устаревший `dependency-reduced-pom.xml`; он не должен храниться в Git. `.gitignore` должен включать `/dependency-reduced-pom.xml`.
-2. На текущем JDK 25 / Maven 3.9.6 выполнить:
+1. Полный Maven suite: `417 tests`, `0 failures`, `0 errors`, `1 skipped`, `BUILD SUCCESS`.
+2. Исполняемый JAR `local-agent-harness-1.9.0.jar` успешно запущен командой:
 
    ```powershell
-   mvn clean test
+   java -jar local-agent-harness-1.9.0.jar
    ```
 
-   Ожидается полный Harness suite: 417 tests, 0 failures, 0 errors, 1 skipped. Результат должен быть получен именно после документационного cleanup и на актуальном `pom.xml` 1.9.0.
-3. Выполнить:
+3. В запущенном приложении проверены `/help` и `/exit`; справка выведена корректно, приложение завершилось штатно.
+4. До этой документационной правки `git status --short` не выводил изменений.
+5. До этой документационной правки `git diff --check` не выводил ошибок.
+6. `dependency-reduced-pom.xml` отсутствует в Git и игнорируется.
 
-   ```powershell
-   mvn clean package
-   ```
-
-   Убедиться, что shade plugin создаёт исполняемый `local-agent-harness-1.9.0.jar` с `Main-Class: harness.Main`.
-4. Запустить созданный JAR через `java -jar`, проверить `/help` и штатный `/exit`.
-5. Проверить `git status --short` и `git diff --check`; убедиться, что нет случайных build outputs, секретов или fixture-файлов.
-6. Убедиться, что в корне документации остались только `DEVELOPMENT_PLAN.md` и `IMPLEMENTATION_STATUS.md`.
-
-После этих проверок feature branch готова к слиянию в `develop`. Затем пользователь может отдельно открыть PR/выполнить merge `develop` → `main` после review релизного diff.
+Следовательно, функциональная проверка текущего release-кандидата `1.9.0`, тестовый suite и smoke test исполняемого JAR пройдены. Изменения этого файла являются только документационными; повторный Maven suite из-за них не требуется.
 
 ## 8. Следующий этап
 
-**Stage 7 — Persistence и восстановление сессий.** До его начала не требуется расширять Gate 6 или повторять уже пройденные ручные сценарии. Новые проверки выполняются при изменении соответствующих contracts и workflows.
+**Stage 7 — Persistence и восстановление сессий — NEXT.** Этап ещё не начат. Его проектирование и реализация будут выполняться отдельно после завершения релизного переноса версии `1.9.0` в `main`.
