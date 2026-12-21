@@ -26,14 +26,6 @@ public record ChatMessage(String role,
     }
 
     /**
-     * Старый вариант оставляем для совместимости
-     * с существующим кодом.
-     */
-    public static ChatMessage tool(String toolName, String content) {
-        return tool(toolName, null, content);
-    }
-
-    /**
      * Результат выполнения инструмента с ID исходного tool call.
      */
     public static ChatMessage tool(String toolName, String toolCallId, String content) {

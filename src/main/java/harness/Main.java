@@ -1,127 +1,90 @@
 package harness;
 
-import harness.agent.Agent;
-import harness.api.ChatClient;
-import harness.api.OllamaClient;
-import harness.api.PolyStrataClient;
-import harness.execution.CommandExecutor;
+import harness.agent.budget.TaskBudgetSettings;
+import harness.agent.context.ContextManager;
+import harness.api.ChatClientFactory;
+import harness.api.ChatClientProvider;
+import harness.application.approval.ApprovalHandler;
+import harness.application.chat.ChatService;
+import harness.application.event.ApplicationEventPublisher;
+import harness.application.message.ApplicationMessageService;
+import harness.application.session.SessionService;
+import harness.application.task.AgentTaskServiceFactory;
+import harness.application.task.PlanTaskService;
+import harness.application.task.TaskManager;
+import harness.application.task.WorkspaceResearchService;
+import harness.config.AppConfig;
+import harness.console.ConsoleApplication;
+import harness.console.ConsoleInput;
+import harness.console.approval.ConsoleApprovalHandler;
+import harness.console.event.ConsoleEventPublisher;
 import harness.execution.ProcessCommandExecutor;
-import harness.tools.ToolRegistry;
-import harness.tools.building.MavenTool;
-import harness.tools.files.read.ListDirectoryTool;
-import harness.tools.files.read.ReadFileTool;
-import harness.tools.files.read.SearchFilesTool;
-import harness.tools.files.read.SearchInFilesTool;
-import harness.tools.files.write.ApplyPatchTool;
-import harness.tools.files.write.CreateFileTool;
-import harness.tools.files.write.DeleteFileTool;
-import harness.tools.files.write.WriteFileTool;
-import harness.tools.git.GitDiffTool;
-import harness.tools.git.GitStatusTool;
-import harness.workspace.WorkspacePathResolver;
+import harness.persistence.session.InMemorySessionRepository;
+import harness.persistence.task.InMemoryTaskRepository;
+import harness.tools.WorkspaceToolRegistryFactory;
 
-import java.io.IOException;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Map;
-import java.util.Scanner;
+import java.time.Duration;
 
-public class Main {
+/** Application bootstrap. Interactive behavior remains in the Console Frontend. */
+public final class Main {
 
-    private static final int MAX_AGENT_ITERATIONS = 50;
-    private static final String WORKSPACE_ROOT = "F:\\AiProjects\\java\\order-service";
-    private static final Map<String, ChatClient> CLIENTS = Map.of(
-            "ollama", new OllamaClient(),
-            "polystrata", new PolyStrataClient());
+    private Main() {
+    }
 
-
-    public static void main(String[] args) {
-        ChatClient client = CLIENTS.get("polystrata");
-
-        WorkspacePathResolver pathResolver = new WorkspacePathResolver(Path.of(WORKSPACE_ROOT));
-        CommandExecutor commandExecutor = new ProcessCommandExecutor();
-        // Подтверждение удаления выполняется человеком через консоль.
-        Scanner scanner = new Scanner(System.in);
-
-        //Отложенный вызов подтверждения удаления через лямбду. Будет исполнен, если потребуется
-        DeleteFileTool.DeletionApproval deletionApproval = relativePath -> confirmDeletion(scanner, relativePath);
-
-        // Регистрируем инструменты исследования и изменения файлов.
-        ToolRegistry toolRegistry = new ToolRegistry(
-                List.of(
-                        // Исследование проекта
-                        new ListDirectoryTool(pathResolver),
-                        new ReadFileTool(pathResolver),
-                        new SearchFilesTool(pathResolver),
-                        new SearchInFilesTool(pathResolver),
-
-                        // Создание и изменение файлов
-                        new CreateFileTool(pathResolver),
-                        new WriteFileTool(pathResolver),
-                        new ApplyPatchTool(pathResolver),
-
-                        // Удаление с подтверждением пользователя
-                        new DeleteFileTool(pathResolver, deletionApproval),
-
-                        // Сборка и проверка проекта
-                        new MavenTool(pathResolver, commandExecutor),
-                        new GitStatusTool(pathResolver, commandExecutor),
-                        new GitDiffTool(pathResolver, commandExecutor)
-                )
+    static void main() {
+        AppConfig appConfig = AppConfig.load();
+        ContextManager contextManager = new ContextManager(appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
+        TaskBudgetSettings taskBudgetSettings = new TaskBudgetSettings(
+                Duration.ofSeconds(appConfig.maxTaskDurationSeconds()),
+                appConfig.maxTaskToolCalls(),
+                appConfig.maxIdenticalToolCalls()
         );
+        SessionService sessionService = new SessionService(new InMemorySessionRepository(), appConfig);
+        ChatClientProvider chatClientProvider = new ChatClientFactory();
 
-        Agent agent = new Agent(client, toolRegistry, client.model(), MAX_AGENT_ITERATIONS);
+        try (ConsoleInput consoleInput = new ConsoleInput(System.in)) {
+            ApprovalHandler approvalHandler = new ConsoleApprovalHandler(consoleInput, System.out);
+            ConsoleEventPublisher eventPublisher = new ConsoleEventPublisher(System.out);
+            ProcessCommandExecutor commandExecutor = new ProcessCommandExecutor();
+            WorkspaceToolRegistryFactory toolRegistryFactory = new WorkspaceToolRegistryFactory(commandExecutor, approvalHandler);
+            ChatService chatService = new ChatService(
+                    sessionService,
+                    chatClientProvider,
+                    ApplicationEventPublisher.noOp(),
+                    contextManager
+            );
+            WorkspaceResearchService researchService = new WorkspaceResearchService(
+                    chatClientProvider,
+                    toolRegistryFactory,
+                    appConfig.maxAgentIterations(),
+                    eventPublisher,
+                    contextManager
+            );
+            PlanTaskService planTaskService = new PlanTaskService(chatClientProvider, researchService, contextManager);
+            AgentTaskServiceFactory agentTaskServiceFactory = new AgentTaskServiceFactory(
+                    chatClientProvider,
+                    toolRegistryFactory,
+                    appConfig.maxAgentIterations(),
+                    eventPublisher,
+                    contextManager
+            );
+            TaskManager taskManager = new TaskManager(
+                    planTaskService,
+                    agentTaskServiceFactory,
+                    approvalHandler,
+                    new InMemoryTaskRepository(),
+                    eventPublisher,
+                    taskBudgetSettings
+            );
+            ApplicationMessageService messageService = new ApplicationMessageService(
+                    sessionService,
+                    chatService,
+                    taskManager
+            );
 
-        try {
-            String response = agent.run(getRequestMessageForChat());
-
-            System.out.println("\n===== Final answer =====");
-            System.out.println(response);
-
-        } catch (IOException e) {
-            System.out.println("Error during interaction with LLM.");
-            e.printStackTrace();
+            ConsoleApplication console = new ConsoleApplication(
+                    consoleInput, System.out, sessionService, messageService);
+            console.run();
         }
-    }
-
-    /**
-     * Запрашивает подтверждение удаления файла у пользователя.
-     * Подтверждение принимается только при вводе точного слова DELETE.
-     */
-    private static boolean confirmDeletion(Scanner scanner, String relativePath) {
-        System.out.println();
-        System.out.println("========================================");
-        System.out.println("AGENT REQUESTS FILE DELETION");
-        System.out.println("File: " + relativePath);
-        System.out.println("========================================");
-        System.out.print("Enter DELETE to confirm: ");
-
-        if (!scanner.hasNextLine()) {
-            System.out.println("No confirmation received. Deletion cancelled.");
-            return false;
-        }
-
-        String confirmation = scanner.nextLine().trim();
-
-        return "DELETE".equals(confirmation);
-    }
-
-    private static String getRequestMessageForChat() {
-        return """
-                Проверь текущее состояние Git-репозитория.
-                Используй инструменты:
-                1. git_status — получить текущую ветку и список изменений.
-                2. git_diff — изучить staged и unstaged изменения.
-                Ничего не изменяй в проекте.
-                Не выполняй git add, commit, checkout или reset.
-                Подготовь отчёт:
-                1. Текущая ветка.
-                2. Какие файлы изменены, добавлены или удалены.
-                3. Какие изменения находятся в staged.
-                4. Какие изменения находятся в unstaged.
-                5. Есть ли untracked-файлы.
-                Не делай выводов о содержимом untracked-файлов:
-                git diff их не показывает.
-                """;
     }
 }

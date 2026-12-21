@@ -1,4 +1,3 @@
-
 package harness.tools.files.write;
 
 import harness.workspace.WorkspacePathResolver;
@@ -36,7 +35,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldReplaceUniqueText() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
 
         Files.writeString(
@@ -49,10 +47,7 @@ class ApplyPatchToolTest {
         String oldText = "private String name = \"Old\";";
         String newText = "private String name = \"New\";";
 
-        // Act
         String result = patch("Example.java", oldText, newText);
-
-        // Assert
         String updatedContent = Files.readString(file);
 
         assertTrue(updatedContent.contains(newText));
@@ -63,7 +58,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldReplaceMultilineBlock() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
 
         Files.writeString(
@@ -85,10 +79,7 @@ class ApplyPatchToolTest {
                 "        System.out.println(\"new\");\n" +
                 "    }";
 
-        // Act
         patch("Example.java", oldText, newText);
-
-        // Assert
         String updatedContent = Files.readString(file);
 
         assertTrue(updatedContent.contains(newText));
@@ -98,7 +89,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldDeleteMatchedTextWhenReplacementIsEmpty() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
 
         Files.writeString(
@@ -109,14 +99,7 @@ class ApplyPatchToolTest {
                 "}\n"
         );
 
-        // Act
-        patch(
-                "Example.java",
-                "    // obsolete comment\n",
-                ""
-        );
-
-        // Assert
+        patch("Example.java", "    // obsolete comment\n", "");
         String updatedContent = Files.readString(file);
 
         assertFalse(updatedContent.contains("obsolete comment"));
@@ -124,14 +107,79 @@ class ApplyPatchToolTest {
     }
 
     @Test
+    void shouldReplaceLfPatchInCrLfFileAndPreserveCrLf() throws IOException {
+        Path file = workspace.resolve("CrLfExample.java");
+        String originalContent = "class Example {\r\n"
+                + "    void oldMethod() {\r\n"
+                + "        run();\r\n"
+                + "    }\r\n"
+                + "}\r\n";
+        Files.writeString(file, originalContent);
+
+        String oldText = "    void oldMethod() {\n"
+                + "        run();\n"
+                + "    }";
+        String newText = "    void newMethod() {\n"
+                + "        execute();\n"
+                + "    }";
+
+        patch("CrLfExample.java", oldText, newText);
+
+        assertEquals("class Example {\r\n"
+                + "    void newMethod() {\r\n"
+                + "        execute();\r\n"
+                + "    }\r\n"
+                + "}\r\n", Files.readString(file));
+    }
+
+    @Test
+    void shouldReplaceCrLfPatchInLfFileAndPreserveLf() throws IOException {
+        Path file = workspace.resolve("LfExample.java");
+        String originalContent = "class Example {\n"
+                + "    void oldMethod() {\n"
+                + "        run();\n"
+                + "    }\n"
+                + "}\n";
+        Files.writeString(file, originalContent);
+
+        String oldText = "    void oldMethod() {\r\n"
+                + "        run();\r\n"
+                + "    }";
+        String newText = "    void newMethod() {\r\n"
+                + "        execute();\r\n"
+                + "    }";
+
+        patch("LfExample.java", oldText, newText);
+
+        assertEquals("class Example {\n"
+                + "    void newMethod() {\n"
+                + "        execute();\n"
+                + "    }\n"
+                + "}\n", Files.readString(file));
+    }
+
+    @Test
+    void shouldRejectNormalizedAmbiguousMatchesAcrossDifferentLineEndings() throws IOException {
+        Path file = workspace.resolve("MixedLineEndings.txt");
+        String originalContent = "first\r\nneedle\r\nmiddle\nneedle\nlast";
+        Files.writeString(file, originalContent);
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> patch("MixedLineEndings.txt", "needle\n", "replacement\n")
+        );
+
+        assertTrue(exception.getMessage().contains("ambiguous"));
+        assertEquals(originalContent, Files.readString(file));
+    }
+
+    @Test
     void shouldRejectWhenOldTextIsNotFoundWithoutChangingFile() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
         String originalContent = "class Example {}";
 
         Files.writeString(file, originalContent);
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("Example.java", "MissingClass", "NewClass")
@@ -142,7 +190,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectAmbiguousMatchWithoutChangingFile() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
 
         String originalContent =
@@ -153,7 +200,6 @@ class ApplyPatchToolTest {
 
         Files.writeString(file, originalContent);
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch(
@@ -168,15 +214,11 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldDetectOverlappingMatches() throws IOException {
-        // Arrange
         Path file = workspace.resolve("example.txt");
         String originalContent = "aaa";
 
         Files.writeString(file, originalContent);
 
-        // "aa" встречается дважды с учётом пересечения:
-        // позиции 0 и 1.
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("example.txt", "aa", "b")
@@ -187,7 +229,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldAllowWhitespaceOnlyOldText() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
 
         Files.writeString(
@@ -197,39 +238,32 @@ class ApplyPatchToolTest {
                 "}\n"
         );
 
-        // Act
         patch("Example.java", "    ", "        ");
 
-        // Assert
         assertTrue(Files.readString(file).contains("        "));
     }
 
     @Test
     void shouldReturnWithoutWritingWhenReplacementIsIdentical() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
         String originalContent = "class Example {}";
 
         Files.writeString(file, originalContent);
 
-        // Act
         String result = patch(
                 "Example.java",
                 "class Example",
                 "class Example"
         );
 
-        // Assert
         assertTrue(result.contains("No changes applied"));
         assertEquals(originalContent, Files.readString(file));
     }
 
     @Test
     void shouldRejectDirectoryInsteadOfFile() throws IOException {
-        // Arrange
         Files.createDirectory(workspace.resolve("directory"));
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("directory", "old", "new")
@@ -238,11 +272,9 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectPathOutsideWorkspace() throws IOException {
-        // Arrange
         Path outsideFile = tempDir.resolve("outside.txt");
         Files.writeString(outsideFile, "Original content");
 
-        // Act & Assert
         assertThrows(
                 SecurityException.class,
                 () -> patch(outsideFile.toString(), "Original", "New")
@@ -253,7 +285,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectNonExistingFile() {
-        // Act & Assert
         assertThrows(
                 UncheckedIOException.class,
                 () -> patch("missing.txt", "old", "new")
@@ -262,13 +293,11 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectInvalidArguments() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Example.java"),
                 "class Example {}"
         );
 
-        // Missing path
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
@@ -277,7 +306,6 @@ class ApplyPatchToolTest {
                 ))
         );
 
-        // Missing old_text
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
@@ -286,7 +314,6 @@ class ApplyPatchToolTest {
                 ))
         );
 
-        // Missing new_text
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
@@ -295,7 +322,6 @@ class ApplyPatchToolTest {
                 ))
         );
 
-        // Blank path
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
@@ -305,13 +331,11 @@ class ApplyPatchToolTest {
                 ))
         );
 
-        // Empty old_text
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("Example.java", "", "NewExample")
         );
 
-        // Wrong new_text type
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
@@ -321,7 +345,6 @@ class ApplyPatchToolTest {
                 ))
         );
 
-        // Null arguments
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(null)
@@ -330,13 +353,11 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectBinaryReplacementWithoutChangingFile() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
         String originalContent = "class Example {}";
 
         Files.writeString(file, originalContent);
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("Example.java", "Example", "New\u0000Example")
@@ -347,16 +368,13 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectBinarySourceFile() throws IOException {
-        // Arrange
         Path file = workspace.resolve("invalid.txt");
 
-        // Некорректная UTF-8-последовательность.
         Files.write(file, new byte[]{
                 (byte) 0xC3,
                 (byte) 0x28
         });
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("invalid.txt", "old", "new")
@@ -365,12 +383,10 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectFileLargerThanLimit() throws IOException {
-        // Arrange
         Path file = workspace.resolve("large.txt");
 
         Files.write(file, new byte[MAX_FILE_SIZE_BYTES + 1]);
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("large.txt", "old", "new")
@@ -379,7 +395,6 @@ class ApplyPatchToolTest {
 
     @Test
     void shouldRejectResultLargerThanLimitWithoutChangingFile() throws IOException {
-        // Arrange
         Path file = workspace.resolve("Example.java");
         String originalContent = "x";
 
@@ -387,7 +402,6 @@ class ApplyPatchToolTest {
 
         String largeReplacement = "a".repeat(MAX_FILE_SIZE_BYTES + 1);
 
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> patch("Example.java", "x", largeReplacement)

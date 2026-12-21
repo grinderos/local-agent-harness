@@ -1,4 +1,3 @@
-
 package harness.tools.files.write;
 
 import harness.model.FunctionDefinition;
@@ -19,6 +18,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -31,10 +31,11 @@ public class ApplyPatchTool implements AgentTool {
                     "function",
                     new FunctionDefinition(
                             "apply_patch",
-                            "Replace one unique literal text block in an existing UTF-8 file. " +
-                            "The old_text must occur exactly once. " +
-                            "An empty new_text deletes the matched text. " +
-                            "Maximum file size: 1 MB.",
+                            "Replace one unique text block in an existing UTF-8 file. " +
+                            "LF, CRLF and CR line endings are treated as equivalent when matching. " +
+                            "The old_text must occur exactly once after line-ending normalization. " +
+                            "Replacement line endings are adapted to the file's first detected line ending. " +
+                            "An empty new_text deletes the matched text. Maximum file size: 1 MB.",
                             Map.of(
                                     "type", "object",
                                     "properties", Map.of(
@@ -44,11 +45,11 @@ public class ApplyPatchTool implements AgentTool {
                                             ),
                                             "old_text", Map.of(
                                                     "type", "string",
-                                                    "description", "Exact text block to find; must be unique"
+                                                    "description", "Text block to find; LF/CRLF/CR differences are ignored; the normalized block must be unique"
                                             ),
                                             "new_text", Map.of(
                                                     "type", "string",
-                                                    "description", "Replacement text; empty string deletes the matched block"
+                                                    "description", "Replacement text; line endings are adapted to the file's existing style; empty string deletes the matched block"
                                             )
                                     ),
                                     "required", List.of("path", "old_text", "new_text")
@@ -85,33 +86,42 @@ public class ApplyPatchTool implements AgentTool {
 
         String originalContent = readFile(file, requestedPath);
 
-        // Ищем первое вхождение старого текста.
-        int firstIndex = originalContent.indexOf(oldText);
+        // Normalize line endings only for matching. Offsets map every normalized
+        // character back to the original string so untouched file content stays byte-for-byte identical.
+        NormalizedText normalizedOriginal = normalizeLineEndings(originalContent);
+        String normalizedOldText = normalizeLineEndings(oldText).content();
 
+        int firstIndex = normalizedOriginal.content().indexOf(normalizedOldText);
         if (firstIndex < 0) {
-            throw new IllegalArgumentException("Patch target was not found in file: " + requestedPath);
+            throw new IllegalArgumentException(
+                    "Patch target was not found in file (even after normalizing line endings): " + requestedPath
+            );
         }
 
-        // Проверяем, что совпадение ровно одно.
-        // Шаг в один символ позволяет обнаруживать и пересекающиеся совпадения.
-        int secondIndex = originalContent.indexOf(oldText, firstIndex + 1);
-
+        // Enforce uniqueness after normalization, including occurrences that use different newline styles.
+        // Starting at firstIndex + 1 also detects overlapping matches.
+        int secondIndex = normalizedOriginal.content().indexOf(normalizedOldText, firstIndex + 1);
         if (secondIndex >= 0) {
-            throw new IllegalArgumentException("Patch target is ambiguous: found multiple occurrences in file: " + requestedPath);
+            throw new IllegalArgumentException(
+                    "Patch target is ambiguous after line-ending normalization: " + requestedPath
+            );
         }
 
-        String updatedContent =
-                originalContent.substring(0, firstIndex)
-                + newText
-                + originalContent.substring(firstIndex + oldText.length());
+        int originalStart = normalizedOriginal.originalOffsets()[firstIndex];
+        int originalEnd = normalizedOriginal.originalOffsets()[firstIndex + normalizedOldText.length()];
 
-        // Если фактически содержимое не меняется, не записываем файл.
+        String lineEnding = detectLineEnding(originalContent);
+        String replacement = restoreLineEndings(normalizeLineEndings(newText).content(), lineEnding);
+        String updatedContent = originalContent.substring(0, originalStart)
+                + replacement
+                + originalContent.substring(originalEnd);
+
+        // If the actual file content does not change, avoid an unnecessary write.
         if (updatedContent.equals(originalContent)) {
             return "No changes applied: replacement content is identical.";
         }
 
         byte[] updatedBytes = updatedContent.getBytes(StandardCharsets.UTF_8);
-
         if (updatedBytes.length > MAX_FILE_SIZE_BYTES) {
             throw new IllegalArgumentException("Resulting file is too large. Maximum allowed size: 1 MB");
         }
@@ -150,14 +160,62 @@ public class ApplyPatchTool implements AgentTool {
         }
     }
 
+    private NormalizedText normalizeLineEndings(String source) {
+        StringBuilder normalized = new StringBuilder(source.length());
+        int[] offsets = new int[source.length() + 1];
+        int sourceIndex = 0;
+        int normalizedIndex = 0;
+
+        while (sourceIndex < source.length()) {
+            offsets[normalizedIndex] = sourceIndex;
+            char current = source.charAt(sourceIndex);
+
+            if (current == '\r') {
+                normalized.append('\n');
+                sourceIndex++;
+                if (sourceIndex < source.length() && source.charAt(sourceIndex) == '\n') {
+                    sourceIndex++;
+                }
+            } else {
+                normalized.append(current);
+                sourceIndex++;
+            }
+            normalizedIndex++;
+        }
+
+        offsets[normalizedIndex] = source.length();
+        return new NormalizedText(
+                normalized.toString(),
+                Arrays.copyOf(offsets, normalizedIndex + 1)
+        );
+    }
+
+    /** Uses the first line-ending sequence as the file's preferred convention. */
+    private String detectLineEnding(String content) {
+        for (int index = 0; index < content.length(); index++) {
+            char current = content.charAt(index);
+            if (current == '\r') {
+                return index + 1 < content.length() && content.charAt(index + 1) == '\n'
+                        ? "\r\n"
+                        : "\r";
+            }
+            if (current == '\n') {
+                return "\n";
+            }
+        }
+        return System.lineSeparator();
+    }
+
+    private String restoreLineEndings(String normalizedText, String lineEnding) {
+        return "\n".equals(lineEnding)
+                ? normalizedText
+                : normalizedText.replace("\n", lineEnding);
+    }
+
     private String readFile(Path file, String requestedPath) {
 
-        try (InputStream input = Files.newInputStream(
-                file,
-                StandardOpenOption.READ,
-                LinkOption.NOFOLLOW_LINKS
-        )) {
-            // Читаем не более лимита + 1 байта.
+        try (InputStream input = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            // Read no more than the limit + 1 byte to guard against a file changing after size checks.
             byte[] content = input.readNBytes(MAX_FILE_SIZE_BYTES + 1);
 
             if (content.length > MAX_FILE_SIZE_BYTES) {
@@ -192,9 +250,8 @@ public class ApplyPatchTool implements AgentTool {
     }
 
     /**
-     * Записывает результат во временный файл в той же директории,
-     * а затем заменяет исходный файл.
-     * По возможности используется атомарное перемещение.
+     * Writes to a temporary file in the same directory and then replaces the source file.
+     * An atomic move is used when the filesystem supports it.
      */
     private void writeAtomically(Path file, byte[] content, String requestedPath) {
 
@@ -223,7 +280,6 @@ public class ApplyPatchTool implements AgentTool {
                 );
 
             } catch (AtomicMoveNotSupportedException e) {
-                // Некоторые файловые системы не поддерживают атомарное перемещение.
                 Files.move(
                         tempFile,
                         file,
@@ -239,17 +295,19 @@ public class ApplyPatchTool implements AgentTool {
                 try {
                     Files.deleteIfExists(tempFile);
                 } catch (IOException e) {
-                    // Временный файл уже не влияет на результат операции.
-                    // В дальнейшем можно вынести такие ошибки в отдельный логгер.
+                    // The temporary file no longer affects the operation result.
                 }
             }
         }
     }
 
     private String getRelativePath(Path file) {
-        return pathResolver.getWorkspaceRoot()
+        return pathResolver.workspaceRoot()
                 .relativize(file)
                 .toString()
                 .replace('\\', '/');
+    }
+
+    private record NormalizedText(String content, int[] originalOffsets) {
     }
 }
