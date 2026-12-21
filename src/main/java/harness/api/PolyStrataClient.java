@@ -41,11 +41,6 @@ public class PolyStrataClient implements ChatClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
-    /** Creates a client with defaults. The API key is optional. */
-    public PolyStrataClient() {
-        this(CHAT_ENDPOINT, System.getenv("POLYSTRATA_API_KEY"));
-    }
-
     /** Retained for compatibility with existing callers and tests. */
     public PolyStrataClient(URI endpoint, String apiKey) {
         this(endpoint, apiKey, DEFAULT_MODEL);

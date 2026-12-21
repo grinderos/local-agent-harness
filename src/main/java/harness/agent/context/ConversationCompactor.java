@@ -371,11 +371,8 @@ public final class ConversationCompactor {
         int availableInputChars = contextManager.maxRequestContextChars()
                 - SUMMARIZER_SYSTEM_PROMPT.length() - SUMMARIZER_FIXED_OVERHEAD_CHARS;
         int maxInputChars = Math.max(128, availableInputChars / 3);
-        int targetSummaryChars = Math.max(
-                128,
-                Math.min(contextManager.maxToolResultChars(), contextManager.maxRequestContextChars() / 4)
-        );
-        int perChunkSummaryChars = Math.max(128, Math.min(MAX_CHUNK_SUMMARY_CHARS, targetSummaryChars));
+        int targetSummaryChars = Math.clamp(contextManager.maxRequestContextChars() / 4, 128, contextManager.maxToolResultChars());
+        int perChunkSummaryChars = Math.clamp(targetSummaryChars, 128, MAX_CHUNK_SUMMARY_CHARS);
         String current = transcript;
 
         for (int pass = 0; pass < MAX_COMPACTION_PASSES; pass++) {

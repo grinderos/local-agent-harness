@@ -44,7 +44,7 @@ public record TaskSnapshot(
     ) {
         this(id, sessionId, mode, userRequest, state, researchSummary, researchToolNames,
                 plan, planApproved, response, failure,
-                defaultExecutionReport(state, failure, createdAt, updatedAt), createdAt, updatedAt);
+                defaultExecutionReport(state, createdAt, updatedAt), createdAt, updatedAt);
     }
 
     public TaskSnapshot {
@@ -79,8 +79,7 @@ public record TaskSnapshot(
         }
     }
 
-    private static TaskExecutionReport defaultExecutionReport(
-            TaskState state, String failure, Instant createdAt, Instant updatedAt) {
+    private static TaskExecutionReport defaultExecutionReport(TaskState state, Instant createdAt, Instant updatedAt) {
         Objects.requireNonNull(state, "Task state must not be null");
         Objects.requireNonNull(createdAt, "Task creation time must not be null");
         if (!state.isTerminal()) {
@@ -173,7 +172,7 @@ public record TaskSnapshot(
         }
         if (newState.isTerminal()
                 && newExecutionReport.completionReason() == TaskExecutionReport.CompletionReason.IN_PROGRESS) {
-            newExecutionReport = defaultExecutionReport(newState, newFailure, createdAt, now);
+            newExecutionReport = defaultExecutionReport(newState, createdAt, now);
         }
         return new TaskSnapshot(
                 id, sessionId, mode, userRequest, newState,

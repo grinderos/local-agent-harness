@@ -336,7 +336,8 @@ class TaskWorkflowIntegrationTest {
         assertTrue(result.executionReport().toolExecutions().stream()
                 .anyMatch(execution -> execution.toolName().equals("maven")
                         && execution.outcome() == ToolOutcome.APPROVAL_REJECTED));
-        assertEquals(ValidationStatus.APPROVAL_REJECTED, result.executionReport().validations().getFirst().status());
+        assertTrue(result.executionReport().validations().isEmpty(),
+                "A rejected RUN is an approval decision, not an executed Maven validation attempt");
         assertTrue(result.executionReport().attentionItems().stream()
                 .anyMatch(item -> item.contains("approval was declined")));
     }
@@ -383,7 +384,7 @@ class TaskWorkflowIntegrationTest {
         assertTrue(rendered.contains("Changed files:"), rendered);
         assertTrue(rendered.contains("UPDATED " + CONFIG_PATH), rendered);
         assertTrue(rendered.contains("Validations:"), rendered);
-        assertTrue(rendered.contains("maven goal=test — PASSED (exit code 0)"), rendered);
+        assertTrue(rendered.contains("maven goal=test - PASSED (exit code 0)"), rendered);
         assertFalse(rendered.contains(privateContent), "Console must not dump file content into the report");
         assertFalse(rendered.contains("password="), "Console must not expose raw tool arguments");
         assertEquals(1, commandExecutor.mavenExecutions.get());

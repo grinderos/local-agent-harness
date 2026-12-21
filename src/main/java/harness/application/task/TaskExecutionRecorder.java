@@ -26,7 +26,7 @@ final class TaskExecutionRecorder {
     private static final Pattern EXIT_CODE_PATTERN = Pattern.compile("Exit code:\\s*(-?\\d+)");
     private static final Pattern ASSIGNMENT_SECRET_PATTERN = Pattern.compile(
             "(?i)(\\b(?:api[_-]?key|token|password|secret|authorization)\\b\\s*[\\\"]?\\s*[:=]\\s*[\\\"]?)([^\\s,;\\\"}]+)");
-    private static final Pattern BEARER_PATTERN = Pattern.compile("(?i)Bearer\\s+[^\\s,;]+" );
+    private static final Pattern BEARER_PATTERN = Pattern.compile("(?i)Bearer\\s+[^\\s,;]+");
 
     private final Instant startedAt;
     private final List<PendingTool> pendingTools = new ArrayList<>();
@@ -134,7 +134,9 @@ final class TaskExecutionRecorder {
         if (outcome == ToolOutcome.SUCCEEDED) {
             extractFileChange(phase, event.toolName(), result, event.occurredAt());
         }
-        if ("maven".equals(event.toolName())) {
+        // A declined RUN/approval is not an executed validation attempt. Keep the tool outcome
+        // for the audit/attention trail, but do not let it supersede a previous real validation.
+        if ("maven".equals(event.toolName()) && outcome != ToolOutcome.APPROVAL_REJECTED) {
             validations.add(toValidationResult(phase, summary, result, outcome, started, event.occurredAt()));
         }
     }
@@ -382,8 +384,7 @@ final class TaskExecutionRecorder {
 
     private CompletionReason completionReason(TaskState terminalState) {
         return switch (terminalState) {
-            case COMPLETED -> toolExecutions.stream().anyMatch(execution ->
-                    execution.outcome() != ToolOutcome.SUCCEEDED)
+            case COMPLETED -> hasUnresolvedIssues()
                     ? CompletionReason.PARTIAL_SUCCESS : CompletionReason.SUCCESS;
             case PLAN_REJECTED -> CompletionReason.PLAN_REJECTED;
             case CANCELLED -> CompletionReason.CANCELLED;
@@ -393,9 +394,31 @@ final class TaskExecutionRecorder {
         };
     }
 
+    private boolean hasUnresolvedIssues() {
+        boolean unresolvedToolOutcome = toolExecutions.stream().anyMatch(execution -> {
+            if ("maven".equals(execution.toolName())) {
+                // Maven failures are represented by validation attempts and evaluated after
+                // superseding retries. A rejected approval has no validation attempt to inspect.
+                return execution.outcome() == ToolOutcome.APPROVAL_REJECTED;
+            }
+            return execution.outcome() != ToolOutcome.SUCCEEDED;
+        });
+        boolean unresolvedValidation = TaskExecutionReport.latestValidationAttempts(validations).stream()
+                .anyMatch(validation -> validation.status() != ValidationStatus.PASSED);
+        return unresolvedToolOutcome || unresolvedValidation;
+    }
+
     private List<String> buildAttentionItems(String taskFailure, CompletionReason completionReason) {
         List<String> items = new ArrayList<>();
         for (ToolExecution execution : toolExecutions) {
+            if ("maven".equals(execution.toolName())) {
+                if (execution.outcome() == ToolOutcome.APPROVAL_REJECTED) {
+                    items.add("maven — operation was not executed because approval was declined or timed out.");
+                }
+                // Failed/successful/canceled Maven attempts are represented below by the latest
+                // validation state for each target, avoiding duplicate and superseded warnings.
+                continue;
+            }
             switch (execution.outcome()) {
                 case FAILED -> items.add(execution.toolName() + " — " + execution.outcomeSummary());
                 case APPROVAL_REJECTED -> items.add(execution.toolName()
@@ -404,6 +427,15 @@ final class TaskExecutionRecorder {
                 case INTERRUPTED -> items.add(execution.toolName() + " — operation did not complete.");
                 case SUCCEEDED -> { }
             }
+        }
+        for (ValidationResult validation : TaskExecutionReport.latestValidationAttempts(validations)) {
+            if (validation.status() == ValidationStatus.PASSED) {
+                continue;
+            }
+            String diagnostic = validation.diagnostic().isBlank()
+                    ? validation.status().name() : validation.diagnostic();
+            items.add(validation.name() + " (" + validation.invocationSummary() + ") — "
+                    + validation.status() + ": " + diagnostic);
         }
         if (completionReason == CompletionReason.ITERATION_LIMIT) {
             items.add("Agent reached the maximum iteration limit before returning a final response.");

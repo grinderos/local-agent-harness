@@ -18,7 +18,7 @@ public enum ModelProvider {
     POLYSTRATA(
             "polystrata",
             URI.create("http://127.0.0.1:8080/v1/chat/completions"),
-            "qwen4-35b-a3b-ud-iq4_xs",
+            "qwen4-35b-a3b-ud-q4_k_xl",
             "POLYSTRATA_API_KEY",
             Duration.ofSeconds(10),
             Duration.ofMinutes(10)

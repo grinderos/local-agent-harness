@@ -74,7 +74,7 @@ public final class ConsoleEventPublisher implements ApplicationEventPublisher, A
             return preview(status);
         }
         // Do not infer cancellation from arbitrary tool output: a filename or source snippet
-        // may legitimately contain the word "cancelled". Task cancellation is represented
+        // may legitimately contain the word "canceled". Task cancellation is represented
         // by the task state and the structured execution report.
         return "OK";
     }

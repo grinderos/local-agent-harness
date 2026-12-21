@@ -64,10 +64,6 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
         allowedFileChanges = List.copyOf(normalizedPaths);
     }
 
-    public static AgentPlan researchOnly() {
-        return new AgentPlan(List.of(), List.of());
-    }
-
     public boolean requiresExecution() {
         return !steps.isEmpty();
     }

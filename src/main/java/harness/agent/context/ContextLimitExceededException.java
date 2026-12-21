@@ -1,10 +1,12 @@
 package harness.agent.context;
 
 import java.io.IOException;
+import java.io.Serial;
 
 /** Raised before a model request when its estimated serialized size exceeds the configured budget. */
 public final class ContextLimitExceededException extends IOException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     private final String phase;

@@ -56,7 +56,7 @@ public class GitDiffTool implements AgentTool {
         if (arguments != null && !arguments.isEmpty()) {
             throw new IllegalArgumentException("git_diff does not accept arguments");
         }
-        Path workingDirectory = pathResolver.getWorkspaceRoot();
+        Path workingDirectory = pathResolver.workspaceRoot();
         try {
             CommandExecutor.Result unstagedResult = commandExecutor.execute(
                     UNSTAGED_COMMAND, workingDirectory, TIMEOUT, cancellationToken);

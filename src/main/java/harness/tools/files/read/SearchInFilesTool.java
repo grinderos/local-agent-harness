@@ -249,7 +249,7 @@ public class SearchInFilesTool implements AgentTool {
 
         for (SearchMatch match : stats.matches) {
 
-            Path relativePath = pathResolver.getWorkspaceRoot()
+            Path relativePath = pathResolver.workspaceRoot()
                     .relativize(match.file());
 
             String formattedPath = relativePath

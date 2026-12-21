@@ -36,17 +36,6 @@ public final class ApplicationMessageService {
         this.taskManager = Objects.requireNonNull(taskManager, "Task manager must not be null");
     }
 
-    /** Requests cancellation of an active PLAN/AGENT operation for the session. */
-    public boolean cancelTask(UUID sessionId) {
-        Objects.requireNonNull(sessionId, "Session id must not be null");
-        return taskManager.cancelTask(sessionId);
-    }
-
-    public boolean isTaskRunning(UUID sessionId) {
-        Objects.requireNonNull(sessionId, "Session id must not be null");
-        return taskManager.isTaskRunning(sessionId);
-    }
-
     /** Returns immutable task snapshots, including structured reports for failed tasks. */
     public List<TaskSnapshot> getTasksForSession(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
@@ -161,7 +150,7 @@ public final class ApplicationMessageService {
             sessionService.savePlanState(session.id(), nextState);
 
             String response = formatResearch(task) + "\n\nPlan (draft, revision "
-                    + nextState.revision() + "):\n" + task.plan().toPromptText();
+                              + nextState.revision() + "):\n" + Objects.requireNonNull(task.plan()).toPromptText();
             if (nextState.approvedRevision() != null) {
                 response += "\n\nThe previous approved plan remains active until this draft is approved.";
             }
@@ -220,8 +209,8 @@ public final class ApplicationMessageService {
         } else {
             status = SessionMessageResult.Status.COMPLETED;
             response = formatResearch(task)
-                    + "\n\nApproved session plan:\n" + task.plan().toPromptText()
-                    + "\n\nAgent response:\n" + (task.response() == null ? "" : task.response());
+                       + "\n\nApproved session plan:\n" + Objects.requireNonNull(task.plan()).toPromptText()
+                       + "\n\nAgent response:\n" + (task.response() == null ? "" : task.response());
         }
 
         sessionService.appendMessage(session.id(), ChatMessage.assistant(response));

@@ -25,7 +25,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * the REPL and approval handler consume those lines through this class only.
  *
  * <p>Approval reads temporarily take priority over a waiting normal read. If an approval times out
- * or is cancelled, later lines remain queued for the normal REPL instead of being consumed by a
+ * or is canceled, later lines remain queued for the normal REPL instead of being consumed by a
  * stale approval reader.</p>
  */
 public final class ConsoleInput implements AutoCloseable {

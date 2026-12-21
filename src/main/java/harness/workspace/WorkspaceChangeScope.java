@@ -47,7 +47,7 @@ public final class WorkspaceChangeScope {
             case "write_file", "apply_patch", "delete_file" -> pathResolver.resolveExisting(requestedPath);
             default -> throw new IllegalArgumentException("Unsupported scoped file tool: " + toolName);
         };
-        Path relative = pathResolver.getWorkspaceRoot().relativize(resolved).normalize();
+        Path relative = pathResolver.workspaceRoot().relativize(resolved).normalize();
         if (!allowedFiles.contains(relative)) {
             String path = toPortablePath(relative);
             String allowed = allowedFileLabels.isEmpty()
@@ -79,7 +79,7 @@ public final class WorkspaceChangeScope {
             Path lexicalPath = normalizeAllowedPath(value);
             String portablePath = toPortablePath(lexicalPath);
             Path resolved = resolveScopePath(portablePath);
-            Path relative = pathResolver.getWorkspaceRoot().relativize(resolved).normalize();
+            Path relative = pathResolver.workspaceRoot().relativize(resolved).normalize();
 
             if (allowedFiles.contains(relative)) {
                 throw new IllegalArgumentException(
@@ -120,7 +120,7 @@ public final class WorkspaceChangeScope {
     }
 
     private Path resolveScopePath(String workspaceRelativePath) {
-        Path candidate = pathResolver.getWorkspaceRoot().resolve(workspaceRelativePath).normalize();
+        Path candidate = pathResolver.workspaceRoot().resolve(workspaceRelativePath).normalize();
         if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
             Path resolved = pathResolver.resolveExisting(workspaceRelativePath);
             if (!Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {

@@ -79,11 +79,6 @@ public final class AgentConversationContext {
         preparedForExecution = true;
     }
 
-    /** Compatibility overload for callers that do not have the compact Research summary. */
-    public void prepareForExecution() {
-        prepareForExecution(null);
-    }
-
     public ToolResultDeduplicator toolResultDeduplicator() {
         return toolResultDeduplicator;
     }

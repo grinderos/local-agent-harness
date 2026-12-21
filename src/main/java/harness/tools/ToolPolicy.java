@@ -35,10 +35,6 @@ public final class ToolPolicy {
         return mode;
     }
 
-    public Set<ToolCapability> allowedCapabilities() {
-        return allowedCapabilities;
-    }
-
     public boolean allows(ToolCapability capability) {
         return allowedCapabilities.contains(Objects.requireNonNull(capability, "Tool capability must not be null"));
     }

@@ -99,7 +99,7 @@ public class MavenTool implements AgentTool {
         boolean clean = getBoolean(arguments, "clean");
         int timeoutSeconds = getTimeoutSeconds(arguments);
         List<String> command = buildCommand(goal, testClass, clean);
-        Path workingDirectory = pathResolver.getWorkspaceRoot();
+        Path workingDirectory = pathResolver.workspaceRoot();
         Duration timeout = Duration.ofSeconds(timeoutSeconds);
         ApprovalRequest approvalRequest = ApprovalRequest.runMaven(
                 goal, String.join(" ", command), workingDirectory, timeout);

@@ -111,9 +111,9 @@ public class DeleteFileTool implements AgentTool {
     private void rejectSymbolicLinks(String requestedPath) {
         try {
             Path requested = Path.of(requestedPath);
-            Path candidate = requested.isAbsolute() ? requested : pathResolver.getWorkspaceRoot().resolve(requested);
+            Path candidate = requested.isAbsolute() ? requested : pathResolver.workspaceRoot().resolve(requested);
             Path normalized = candidate.toAbsolutePath().normalize();
-            Path workspaceRoot = pathResolver.getWorkspaceRoot();
+            Path workspaceRoot = pathResolver.workspaceRoot();
             if (!normalized.startsWith(workspaceRoot)) {
                 throw new SecurityException("Access outside workspace is not allowed: " + requestedPath);
             }
@@ -130,6 +130,6 @@ public class DeleteFileTool implements AgentTool {
     }
 
     private String getRelativePath(Path file) {
-        return pathResolver.getWorkspaceRoot().relativize(file).toString().replace('\\', '/');
+        return pathResolver.workspaceRoot().relativize(file).toString().replace('\\', '/');
     }
 }
