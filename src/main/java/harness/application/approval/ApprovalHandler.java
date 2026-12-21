@@ -13,7 +13,7 @@ public interface ApprovalHandler {
 
     /**
      * Cancellation-aware approval hook. Interactive frontends may override this method
-     * to close an open approval dialog when the task token is cancelled.
+     * to close an open approval dialog when the task token is canceled.
      * Legacy handlers remain compatible; cancellation is checked immediately before
      * and after their existing synchronous approval call.
      */

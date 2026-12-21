@@ -39,11 +39,6 @@ public final class WorkspaceToolRegistryFactory {
         return createInternal(workspace, approvalHandler, null, null);
     }
 
-    /** Creates a registry using a task-scoped approval handler, for example one that pauses task-time accounting. */
-    public ToolRegistry create(Path workspace, ApprovalHandler taskApprovalHandler) {
-        return createInternal(workspace, taskApprovalHandler, null, null);
-    }
-
     /** Creates a scoped Agent registry using the factory's default approval handler. */
     public ToolRegistry createScoped(Path workspace, Collection<String> allowedFileChanges) {
         return create(workspace, approvalHandler, allowedFileChanges);

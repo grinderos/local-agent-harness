@@ -28,25 +28,6 @@ public record SessionPlanState(
         ApprovedRevision approvedRevision
 ) {
 
-    /** Source-compatible constructor for the original Stage 1 state shape. */
-    public SessionPlanState(
-            String originalRequest,
-            AgentPlan plan,
-            Status status,
-            int revision,
-            String researchSummary,
-            List<String> researchToolNames,
-            List<ScopeExtension> scopeExtensions,
-            Instant updatedAt
-    ) {
-        this(originalRequest, plan, status, revision, researchSummary, researchToolNames,
-                scopeExtensions, updatedAt,
-                status == Status.APPROVED
-                        ? ApprovedRevision.from(originalRequest, plan, revision, researchSummary,
-                                researchToolNames, scopeExtensions, updatedAt)
-                        : null);
-    }
-
     public SessionPlanState {
         if (originalRequest == null || originalRequest.isBlank()) {
             throw new IllegalArgumentException("Original plan request must not be empty");
@@ -173,27 +154,6 @@ public record SessionPlanState(
             return originalRequest;
         }
         return approvedRevision == null ? null : approvedRevision.originalRequest();
-    }
-
-    public String activeResearchSummary() {
-        if (status == Status.APPROVED) {
-            return researchSummary;
-        }
-        return approvedRevision == null ? null : approvedRevision.researchSummary();
-    }
-
-    public List<String> activeResearchToolNames() {
-        if (status == Status.APPROVED) {
-            return researchToolNames;
-        }
-        return approvedRevision == null ? List.of() : approvedRevision.researchToolNames();
-    }
-
-    public List<ScopeExtension> activeScopeExtensions() {
-        if (status == Status.APPROVED) {
-            return scopeExtensions;
-        }
-        return approvedRevision == null ? List.of() : approvedRevision.scopeExtensions();
     }
 
     public boolean hasApprovedRevision() {

@@ -7,13 +7,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Objects;
 
-public class WorkspacePathResolver {
-
-    private final Path workspaceRoot;
-
-    public Path getWorkspaceRoot() {
-        return workspaceRoot;
-    }
+public record WorkspacePathResolver(Path workspaceRoot) {
 
     public WorkspacePathResolver(Path workspaceRoot) {
         Objects.requireNonNull(workspaceRoot, "Workspace root must not be null");

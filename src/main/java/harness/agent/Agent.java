@@ -137,7 +137,7 @@ public class Agent {
 
     /**
      * Continues a task-scoped conversation using the supplied context. The same context may be
-     * passed from Research to Execution so prior tool results and deduplication references remain
+     * passed from Research to Execution so prior tool results and deduplication references to remain
      * available without creating an unrelated Agent history.
      */
     public AgentRunResult runWithResult(

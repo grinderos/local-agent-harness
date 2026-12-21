@@ -13,7 +13,7 @@ import java.util.Objects;
  * Character counts are an approximation of tokenizer usage and are deliberately
  * provider-independent. The request size includes message history and tool schemas.
  */
-public final class ContextManager {
+public record ContextManager(int maxRequestContextChars, int maxToolResultChars) {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String TOOL_TRUNCATION_MARKER =
@@ -21,10 +21,7 @@ public final class ContextManager {
     private static final String TRACE_TRUNCATION_MARKER =
             "\n[Harness truncated diagnostic data: original length=%d chars; limit=%d chars]\n";
 
-    private final int maxRequestContextChars;
-    private final int maxToolResultChars;
-
-    public ContextManager(int maxRequestContextChars, int maxToolResultChars) {
+    public ContextManager {
         if (maxRequestContextChars <= 0) {
             throw new IllegalArgumentException("Maximum request context size must be greater than zero");
         }
@@ -33,8 +30,6 @@ public final class ContextManager {
                     "Maximum tool result size must be positive and no greater than the request context size"
             );
         }
-        this.maxRequestContextChars = maxRequestContextChars;
-        this.maxToolResultChars = maxToolResultChars;
     }
 
     public static ContextManager defaults() {
@@ -60,22 +55,18 @@ public final class ContextManager {
         }
     }
 
-    /** Limits one tool result while retaining its beginning and ending for useful diagnostics. */
+    /**
+     * Limits one tool result while retaining its beginning and ending for useful diagnostics.
+     */
     public String limitToolResult(String result) {
         return truncate(result, maxToolResultChars, TOOL_TRUNCATION_MARKER);
     }
 
-    /** Limits diagnostic arguments before they are retained in transient execution events. */
+    /**
+     * Limits diagnostic arguments before they are retained in transient execution events.
+     */
     public String limitDiagnosticText(String value) {
         return truncate(value, maxToolResultChars, TRACE_TRUNCATION_MARKER);
-    }
-
-    public int maxRequestContextChars() {
-        return maxRequestContextChars;
-    }
-
-    public int maxToolResultChars() {
-        return maxToolResultChars;
     }
 
     private int serializedSize(ChatRequest request) throws IOException {

@@ -54,7 +54,7 @@ public class GitStatusTool implements AgentTool {
         if (arguments != null && !arguments.isEmpty()) {
             throw new IllegalArgumentException("git_status does not accept arguments");
         }
-        Path workingDirectory = pathResolver.getWorkspaceRoot();
+        Path workingDirectory = pathResolver.workspaceRoot();
         try {
             CommandExecutor.Result result = commandExecutor.execute(
                     COMMAND, workingDirectory, TIMEOUT, cancellationToken);

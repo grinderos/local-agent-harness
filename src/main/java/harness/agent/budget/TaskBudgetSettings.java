@@ -30,10 +30,6 @@ public record TaskBudgetSettings(Duration maxDuration, int maxToolCalls, int max
         return new TaskBudgetSettings(Duration.ofMinutes(30), 100, 2);
     }
 
-    public TaskBudget newBudget() {
-        return newBudget(CancellationToken.none());
-    }
-
     public TaskBudget newBudget(CancellationToken cancellationToken) {
         return new TaskBudget(maxDuration, maxToolCalls, maxIdenticalToolCalls, cancellationToken);
     }

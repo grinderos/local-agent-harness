@@ -28,10 +28,6 @@ public class OllamaClient implements ChatClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
-    public OllamaClient() {
-        this(DEFAULT_CHAT_ENDPOINT, DEFAULT_MODEL);
-    }
-
     public OllamaClient(URI endpoint, String model) {
         this(endpoint, model, DEFAULT_CONNECT_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
     }

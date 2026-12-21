@@ -49,18 +49,6 @@ public final class PlanTaskService {
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
-    public WorkspaceResearchResult researchWorkspace(ChatSession session, String userTask) throws IOException {
-        return researchWorkspace(session, userTask, TaskBudget.unlimited());
-    }
-
-    public WorkspaceResearchResult researchWorkspace(
-            ChatSession session,
-            String userTask,
-            TaskBudget taskBudget
-    ) throws IOException {
-        return researchWorkspace(session, userTask, taskBudget, AgentExecutionListener.noOp());
-    }
-
     /** Executes workspace research and forwards trace events to the task-scoped recorder. */
     public WorkspaceResearchResult researchWorkspace(
             ChatSession session,
@@ -75,10 +63,6 @@ public final class PlanTaskService {
                 session, userTask, taskBudget, taskExecutionListener);
         taskBudget.checkTimeLimit("workspace research result");
         return result;
-    }
-
-    public AgentPlan createPlan(ChatSession session, String userTask, WorkspaceResearchResult research) throws IOException {
-        return createPlan(session, userTask, research, TaskBudget.unlimited());
     }
 
     public AgentPlan createPlan(
@@ -177,7 +161,7 @@ public final class PlanTaskService {
                     .append(previousPlan.plan().toPromptText()).append("\n\n");
             if (previousPlan.hasApprovedRevision()) {
                 context.append("Previously approved revision (remains active unless the new revision is approved):\n")
-                        .append(previousPlan.activePlan().toPromptText()).append("\n\n");
+                        .append(Objects.requireNonNull(previousPlan.activePlan()).toPromptText()).append("\n\n");
             }
         } else if (command == PlanCommand.NEW && previousPlan != null) {
             context.append("A new plan objective is being started. Use the complete session history below for context; "

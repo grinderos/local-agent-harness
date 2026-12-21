@@ -123,7 +123,7 @@ public class WriteFileTool implements AgentTool {
     }
 
     private String getRelativePath(Path file) {
-        return pathResolver.getWorkspaceRoot()
+        return pathResolver.workspaceRoot()
                 .relativize(file)
                 .toString()
                 .replace('\\', '/');

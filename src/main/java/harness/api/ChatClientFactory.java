@@ -1,6 +1,5 @@
 package harness.api;
 
-import harness.config.ModelProvider;
 import harness.config.ModelSettings;
 
 import java.util.Objects;

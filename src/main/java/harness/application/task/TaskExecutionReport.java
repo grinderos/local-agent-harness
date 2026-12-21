@@ -71,11 +71,6 @@ public record TaskExecutionReport(
                 CompletionReason.IN_PROGRESS, List.of(), List.of(), List.of(), List.of(), startedAt, null);
     }
 
-    /** All validation attempts, including attempts later superseded by a newer result. */
-    public List<ValidationResult> validationHistory() {
-        return validations;
-    }
-
     /**
      * Latest completed validation attempt for each logical target, in chronological order.
      * Approval rejections are not executions and are deliberately excluded.

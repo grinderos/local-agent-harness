@@ -415,7 +415,7 @@ final class TaskExecutionRecorder {
                 if (execution.outcome() == ToolOutcome.APPROVAL_REJECTED) {
                     items.add("maven — operation was not executed because approval was declined or timed out.");
                 }
-                // Failed/successful/cancelled Maven attempts are represented below by the latest
+                // Failed/successful/canceled Maven attempts are represented below by the latest
                 // validation state for each target, avoiding duplicate and superseded warnings.
                 continue;
             }

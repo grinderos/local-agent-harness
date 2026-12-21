@@ -137,7 +137,7 @@ public class SearchFilesTool implements AgentTool {
                 .append(" file(s):")
                 .append(System.lineSeparator());
 
-        Path workspaceRoot = pathResolver.getWorkspaceRoot();
+        Path workspaceRoot = pathResolver.workspaceRoot();
 
         for (Path match : matches) {
             String relativePath = workspaceRoot

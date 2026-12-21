@@ -102,7 +102,7 @@ class WorkspacePathResolverTest {
         WorkspacePathResolver resolver = new WorkspacePathResolver(workspace);
 
         // Act
-        Path result = resolver.getWorkspaceRoot();
+        Path result = resolver.workspaceRoot();
 
         // Assert
         assertEquals(workspace.toRealPath(), result);

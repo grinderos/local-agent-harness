@@ -67,60 +67,6 @@ public final class AgentTaskServiceFactory {
         this.contextManager = Objects.requireNonNull(contextManager, "Context manager must not be null");
     }
 
-    /** Compatibility overload for callers that run the factory outside TaskManager. */
-    AgentRunResult executeApprovedTask(
-            ChatSession session,
-            String userTask,
-            WorkspaceResearchResult research,
-            AgentPlan approvedPlan
-    ) throws IOException {
-        return executeApprovedTask(
-                session, userTask, research, approvedPlan, TaskBudget.unlimited(), null,
-                AgentExecutionListener.noOp(), null);
-    }
-
-    /** Package-private compatibility overload. Uses the factory's default approval port. */
-    AgentRunResult executeApprovedTask(
-            ChatSession session,
-            String userTask,
-            WorkspaceResearchResult research,
-            AgentPlan approvedPlan,
-            TaskBudget taskBudget
-    ) throws IOException {
-        return executeApprovedTask(session, userTask, research, approvedPlan, taskBudget, null,
-                AgentExecutionListener.noOp(), null);
-    }
-
-    /** Compatibility overload retaining the existing package-level call contract. */
-    AgentRunResult executeApprovedTask(
-            ChatSession session,
-            String userTask,
-            WorkspaceResearchResult research,
-            AgentPlan approvedPlan,
-            TaskBudget taskBudget,
-            ApprovalHandler taskApprovalHandler
-    ) throws IOException {
-        return executeApprovedTask(session, userTask, research, approvedPlan, taskBudget,
-                taskApprovalHandler, AgentExecutionListener.noOp(), null);
-    }
-
-    /**
-     * Invoked only after plan approval. File mutations are technically restricted to
-     * approvedPlan.allowedFileChanges(); natural-language instructions are not the enforcement boundary.
-     */
-    AgentRunResult executeApprovedTask(
-            ChatSession session,
-            String userTask,
-            WorkspaceResearchResult research,
-            AgentPlan approvedPlan,
-            TaskBudget taskBudget,
-            ApprovalHandler taskApprovalHandler,
-            AgentExecutionListener taskExecutionListener
-    ) throws IOException {
-        return executeApprovedTask(session, userTask, research, approvedPlan, taskBudget,
-                taskApprovalHandler, taskExecutionListener, null);
-    }
-
     /** TaskManager supplies a committer so approved extensions are persisted to the session plan. */
     AgentRunResult executeApprovedTask(
             ChatSession session,

@@ -30,7 +30,7 @@ public final class CancellationToken {
         this.cancellable = cancellable;
     }
 
-    /** Returns a shared token that can never be cancelled (for compatibility overloads). */
+    /** Returns a shared token that can never be canceled (for compatibility overloads). */
     public static CancellationToken none() {
         return NON_CANCELLABLE;
     }

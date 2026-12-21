@@ -1,21 +1,47 @@
 # Local Agent Harness — журнал реализации
 
-**Последнее обновление:** 2026-12-20  
+**Последнее обновление:** 2026-12-21  
 **Рабочая ветка:** `feature/task-exec-reporting`  
-**Базовый HEAD:** `2e0444c67974b9cefe792db85d3e1a6cd577b21e`  
-**Версия проекта в `pom.xml`:** `1.8.8`  
+**Проверенный HEAD до документационной очистки:** `78a6d88c338fffe8ce1cdfaab838e326f4cea2b3`  
+**Текущий `develop`:** `2e0444c67974b9cefe792db85d3e1a6cd577b21e`  
+**Отношение веток:** feature ahead by 2, behind by 0; merge base = текущий HEAD `develop`  
+**Версия проекта в `pom.xml`:** `1.9.0`  
 **Java release:** `25`  
 **Build tool:** Maven `3.9.6`  
 **JSON:** Jackson `2.18.12`  
 **Tests:** JUnit Jupiter `5.10.2`
 
-> Изменения этапа Task Execution Reporting & Historical Context подготовлены в ZIP относительно указанного HEAD. Они не записаны в GitHub. Полный Maven suite на Java 25 после этих изменений ещё не запускался.
+## 1. Итоговое состояние
 
-## 1. Подтверждённая база
+**Gate 6: PASSED**
 
-Пользователь подтвердил следующие полные Maven suite на Java 25:
+Gate 6 — готовность Core и Console к контролируемой разработке Harness локальной моделью — пройден. Пользователь подтвердил полный Maven suite на Java 25 и ручные end-to-end сценарии, перечисленные ниже.
 
-| Этап / изменение | Результат |
+Последний подтверждённый полный suite после исправлений Task Execution Reporting:
+
+```text
+Tests run: 417, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+Это подтверждение полного core/test suite. Отдельно требуется финальная release-проверка текущего HEAD `78a6d88`: после подтверждённого core suite в ветку добавлен следующий commit с обновлённым PolyStrata default model и конфигурацией Maven Shade Plugin. В предоставленных результатах нет однозначного подтверждения, что `mvn clean test` и сборка исполняемого JAR выполнялись уже после этого commit. Поэтому Gate 6 помечен PASSED, а проверка точного release HEAD остаётся последним условием перед merge.
+
+## 2. Проверенная конфигурация и изменения ветки
+
+На проверенном HEAD проекта:
+
+- версия Maven artifact — `1.9.0`;
+- Java compiler release — `25`;
+- Jackson — `2.18.12`;
+- JUnit Jupiter — `5.10.2`;
+- добавлен `maven-shade-plugin` `3.5.1`, назначающий `harness.Main` в `Main-Class` для запуска JAR;
+- default PolyStrata model изменён на `qwen4-35b-a3b-ud-q4_k_xl`.
+
+Последний feature commit также добавил `dependency-reduced-pom.xml`. Это сгенерированный Maven Shade Plugin файл, содержащий старую версию `1.8.9`, тогда как актуальный `pom.xml` содержит `1.9.0`. Он не является исходным документом проекта и должен быть удалён из Git; путь добавлен в `.gitignore` в подготовленном комплекте.
+
+## 3. Подтверждённая история автоматических проверок
+
+| Этап / изменение | Полный Maven suite |
 |---|---:|
 | Stage 4 — базовый workspace/Agent workflow | 245 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 5.1 — context budgets | 257 tests, 0 failures, 0 errors, 1 skipped |
@@ -23,166 +49,150 @@
 | Stage 5.3 — task budgets / loop protection | 286 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 5.4 — cancellation | 300 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 5.5 — structured task results | 313 tests, 0 failures, 0 errors, 1 skipped |
-| Stage 5.6 — workflow integration tests | 320 tests, 0 failures, 0 errors, 1 skipped |
+| Stage 5.6 — workflow integration | 320 tests, 0 failures, 0 errors, 1 skipped |
 | Session Plan Stage 1 | 341 tests, 0 failures, 0 errors, 1 skipped |
 | Session Plan Stage 2 | 354 tests, 0 failures, 0 errors, 1 skipped |
 | Dynamic approved file-scope extension | 372 tests, 0 failures, 0 errors, 1 skipped |
-| ConsoleInput / approval timeout implementation | 379 tests, 0 failures, 0 errors, 1 skipped |
+| ConsoleInput / approval timeout | 379 tests, 0 failures, 0 errors, 1 skipped |
 | Research-efficiency hotfix | 382 tests, 0 failures, 0 errors, 1 skipped |
 | Tool result deduplication | 398 tests, 0 failures, 0 errors, 1 skipped |
-| Task context continuity / research-only completion | **407 tests, 0 failures, 0 errors, 1 skipped** |
+| Task context continuity / research-only completion | 407 tests, 0 failures, 0 errors, 1 skipped |
+| Task Execution Reporting & Historical Context | **417 tests, 0 failures, 0 errors, 1 skipped** |
 
-Последний подтверждённый результат пользователя до текущего этапа:
+Отдельно после ручных сценариев выполнен `mvn clean test` тестового fixture-проекта: `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`. Это проверка fixture, а не повторный suite самого Harness.
 
-```text
-Tests run: 407, Failures: 0, Errors: 0, Skipped: 1
-BUILD SUCCESS
-```
+## 4. Результаты ручной приёмки Gate 6
 
-Это базовый результат предыдущего HEAD, а не проверка текущего ZIP.
-
-## 2. Текущий статус этапов
-
-| Область | Статус | Подтверждение / остаток |
+| Сценарий | Проверка | Результат |
 |---|---|---|
-| Stage 4 — базовый workspace/Agent workflow | DONE | 245 tests green |
-| Stage 5.1 — context budgets | DONE | 257 tests green |
-| Stage 5.2 — safe history compaction | DONE | 270 tests green |
-| Stage 5.3 — task budgets / loop protection | DONE | 286 tests green |
-| Stage 5.4 — cancellation | DONE | 300 tests green |
-| Stage 5.5 — structured task results | DONE | 313 tests green |
-| Stage 5.6 — workflow integration tests | DONE | 320 tests green |
-| Session Plan Stage 1–2 | DONE | 341 / 354 tests green |
-| Session Plan Stage 3 — Maven in PLAN/AGENT research | DONE | Maven доступен только после отдельного `RUN`; ручной E2E подтверждён |
-| Session Plan Stage 4 — dynamic approved file-scope extension | DONE | 372 tests; ALLOW/CANCEL/persistence подтверждены |
-| ConsoleInput — approval timeout | MANUAL PARTIAL | 379 tests green; 10-минутный timeout вручную подтверждён; сохранение следующей строки после timeout отдельно не проверено |
-| Research efficiency | MANUAL PARTIAL | 382 tests green; Maven-first и targeted research продемонстрированы; все сценарии минимального исследования не закрыты |
-| Tool result deduplication | MANUAL PARTIAL | 398-test milestone подтверждён; повторное чтение внутри Research возвращает pointer; межфазная проверка не завершена |
-| Task context continuity / research-only | MAVEN PASSED; MANUAL PARTIAL | 407 tests green; research-only сценарий A пройден; полная ручная проверка Research → Execution ещё требуется |
-| Task Execution Reporting & Historical Context | **PREPARED; MAVEN PENDING** | Изменения и 10 новых тестов подготовлены; нужен `mvn clean compile test` на Java 25 и ручные сценарии |
-| Gate 6 — readiness | NOT PASSED | Нужны подтверждение текущего Maven suite, оставшиеся ручные проверки и полный Gate checklist |
+| A | Maven FAILED → исправление → PASSED; старая попытка superseded | PASS |
+| B | Maven PASSED → последующий FAILED; latest failure остаётся active | PASS |
+| C1 | Историческая задача сохраняет уникальный request marker и Maven SUCCESS | PASS |
+| C2 | Новая задача получает исторический marker и предыдущий Maven result в Execution | PASS |
+| D1 | Повторный read возвращает `HARNESS_TOOL_RESULT_REFERENCE`; запись после чтения | PASS |
+| D2 | Изменение файла между фазами приводит к полному свежему read result | PASS |
+| E1 | Неверный token вместо `ALLOW` отклоняет расширение scope | PASS |
+| E2 | 10-минутный approval timeout; последующая `/help` обрабатывается тем же REPL | PASS |
+| E3 | EOF непосредственно на запросе `ALLOW` безопасно отклоняет расширение | PASS |
+| Session Plan | Обычное продолжение approved plan и отдельная цель через `/plan new` | PASS |
 
-## 3. Session Plan и безопасность
+### Существенные фактические подтверждения
 
-Подтверждённые правила:
+- **A/B:** в audit trail сохраняются обе Maven attempts. Для одного logical target действует последняя завершённая попытка; ранее неуспешная попытка не остаётся active после последующего PASS. Обратная последовательность оставляет последнюю ошибку active.
+- **C1/C2:** C1 зафиксировала маркер `GATE6-HISTORY-ORIGIN-7F3A` и `BUILD SUCCESS`. После `/plan new` в той же AGENT-сессии C2 получила свежие `VERSION=AFTER` и `BUILD FAILED`. Execution создал файл со значениями из исторического архива и текущего Research:
 
-1. Сессия владеет активным планом; PLAN создаёт draft, AGENT утверждает его при первом выполнении и переиспользует согласно lifecycle-командам.
-2. `/plan new` создаёт отдельную цель; `/plan update` обновляет текущий план. Обычное сообщение без этих команд продолжает активный approved plan.
-3. Дополнительные файлы разрешаются только отдельным запросом Agent и подтверждением `ALLOW`; общий лимит scope — 32 файла.
-4. Workspace path validation и ToolPolicy остаются техническими границами безопасности.
-5. Maven разрешается в PLAN/AGENT только после отдельного `RUN`. Maven plugins и project build code могут иметь побочные эффекты; PLAN запрещает Harness write/delete tools, но не делает Maven read-only.
-6. Approval timeout — 10 минут; ввод читается через единый `ConsoleInput`.
-7. Исследование должно быть минимально необходимым; полный scan выполняется только по явной просьбе.
+  ```text
+  PREVIOUS_REQUEST_MARKER=GATE6-HISTORY-ORIGIN-7F3A
+  PREVIOUS_TASK_MAVEN=BUILD SUCCESS
+  CURRENT_VERSION=AFTER
+  CURRENT_TASK_MAVEN=BUILD FAILED
+  ```
 
-Нормативные документы: `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE4_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE5_ADDENDUM.md`, `DEVELOPMENT_PLAN_STAGE5_TASK_CONTEXT_ADDENDUM.md` и `DEVELOPMENT_PLAN_GATE6_ADDENDUM.md`.
+  Пользователь подтвердил фактическое содержимое файла. В текстовом результате модели C2 было внутреннее противоречие (сначала сообщалось, что файл не создан, затем — что создан), но tool trace показывал успешный `create_file`, а содержимое файла подтвердило фактический результат. Это остаётся замечанием к согласованности финального текста модели с tool trace, не блокером Gate 6.
+- **D1:** после `APPROVE` первым действием Execution был повторный `read_file` с идентичным путём. Harness вернул `HARNESS_TOOL_RESULT_REFERENCE`; затем выполнен `write_file`, контрольное чтение подтвердило `REVISION=1` и `EXECUTION=done`.
+- **D2:** после внешнего изменения между Research и Execution второй read вернул полное новое содержимое, не pointer.
+- **E1:** некорректный токен `APPROVE` вместо `ALLOW` не расширил scope и не создал дополнительный файл.
+- **E2:** Harness дождался стандартного 10-минутного timeout, отклонил extension, не создал `scope-extension.txt`; затем `/help` успешно отработал в том же REPL.
+- **E3:** EOF (`Ctrl+Z`, Enter) на запросе `ALLOW` вернул `No confirmation received. Operation cancelled.`; дополнительный файл не создан, приложение завершило работу.
+- **Session Plan:** обычное сообщение продолжает утверждённую цель; `/plan new` создаёт отдельную цель в той же сессии.
 
-## 4. Результаты последних ручных проверок
+E3 был выполнен в двух последовательных задачах: первая добавила `subtract` в пределах первоначального scope, вторая запросила дополнительный файл и получила EOF на `ALLOW`. Проверка EOF при этом была проведена именно на запросе расширения scope.
 
-### 4.1. Tool result deduplication и research-only completion
-
-Пользовательский сценарий с двумя последовательными `read_file` одного `Summarizer.java` прошёл:
-
-- первое чтение вернуло полный файл;
-- второе физическое чтение вернуло `HARNESS_TOOL_RESULT_REFERENCE` на первый результат;
-- Research сформировал правильный ответ;
-- задача завершилась без `APPROVE`, без Execution и без изменения файлов.
-
-Это подтверждает дедупликацию внутри одной истории Agent и research-only completion.
-
-### 4.2. Диагностика, исправление и повторный Maven
-
-Ручной E2E на тестовом проекте подтвердил:
-
-- явно запрошенный Maven был первым инструментальным действием после `RUN`;
-- после падения прочитаны failing test и непосредственно связанные production-файлы;
-- Planner предложил минимальное исправление;
-- после `APPROVE` Agent изменил только разрешённый файл;
-- повторный Maven после отдельного `RUN` завершился `BUILD SUCCESS`.
-
-Затем по отдельной просьбе пользователя был исправлен `Multiplier`: `num / mult` заменено на `num * mult`, обновлено ожидаемое значение теста с `2` на `8`, Maven завершился успешно.
-
-### 4.3. Динамическое расширение scope и timeout
-
-Пользователь запросил создание `Divider.java`. Harness запросил разрешение `ALLOW` на один дополнительный файл. После ожидания 10 минут approval завершился timeout, операция была отклонена, файл не был авторизован и не создавался.
-
-Это подтверждает сам 10-минутный timeout и безопасный отказ при отсутствии подтверждения. В предоставленном логе после timeout не вводилась новая REPL-команда, поэтому сохранение/доставка следующей строки после timeout остаётся непроверенным вручную.
-
-В этом логе задача получила состояние `COMPLETED`, а execution report — `PARTIAL_SUCCESS`. Эти значения описывают разные уровни:
-
-- `TaskState.COMPLETED` означает, что orchestration workflow завершился;
-- `TaskExecutionReport.CompletionReason.PARTIAL_SUCCESS` означает, что пользовательский запрос не был выполнен полностью из-за отказа approval.
-
-Это поведение сохраняется намеренно. Новый тест закрепляет, что отказ scope extension не выдаёт разрешение и не превращается в успех запроса.
-
-## 5. Новый этап — Task Execution Reporting & Historical Context
-
-**Статус: PREPARED; Maven и ручная проверка ожидаются.** Базовый HEAD: `2e0444c67974b9cefe792db85d3e1a6cd577b21e`.
+## 5. Завершённые функциональные области
 
 ### 5.1. TaskExecutionReport aggregation
 
-Изменения:
+- `validations()` сохраняет все фактически выполненные Maven attempts.
+- `latestValidations()` и `supersededValidations()` выделяют последнюю попытку и заменённые попытки для каждого logical target.
+- Target различает Maven goal и optional test class; `clean` не создаёт отдельный target.
+- Отказ/timeout `RUN` сохраняется как `APPROVAL_REJECTED`, но не превращается в фиктивный запуск Maven.
+- `Needs attention` строится по актуальным validation statuses и нерешённым non-Maven outcomes.
+- `TaskState.COMPLETED` и `CompletionReason.PARTIAL_SUCCESS` могут сосуществовать: workflow завершился, но часть пользовательского запроса не выполнена из-за отказа approval.
 
-- `validations()` остаётся полным audit trail всех реально выполненных Maven validation attempts.
-- Добавлены `latestValidations()` и `supersededValidations()` для разделения актуального результата каждой проверки и сохранённых предыдущих попыток.
-- Логический Maven target определяется по `goal` и, если указан, `test` class. Флаг `clean` не образует отдельную проверку.
-- Разные goals и разные test classes остаются независимыми targets.
-- Отклонённый/просроченный `RUN` остаётся в `toolExecutions` как `APPROVAL_REJECTED`, но не создаёт фиктивную validation attempt.
-- `Needs attention` и `CompletionReason` рассчитываются по последней validation каждого target; прежний Maven failure не остаётся активным после более позднего PASS того же target.
-- Не-Maven ошибки и отказы продолжают учитываться самостоятельно.
+### 5.2. Historical context и session plan
 
-Добавлены автоматические проверки на `FAILED → PASSED`, `PASSED → FAILED`, разные goals, разные test classes, повтор с `clean`, отказ Maven approval и различие между lifecycle state `COMPLETED` и report outcome `PARTIAL_SUCCESS`.
+- `TaskHistoryContextRenderer` собирает архив предыдущих задач: requests, metadata, Research, plan, file changes, tool outcomes, validations и historical attention.
+- Архив сообщает, что прошлые file/build/Git observations не доказывают текущее состояние workspace.
+- Imported research summary без живого transcript помечается как historical; актуальные файлы и build status проверяются заново.
+- Продолжение approved plan не записывает старый Research summary в новый `TaskSnapshot` как свежую Research.
+- Current request остаётся первичной инструкцией; history является reference data.
 
-### 5.2. Historical Context
+### 5.3. Research/Execution transcript и deduplication
 
-Изменения:
+- Research и Execution одной задачи используют общий task-scoped `AgentConversationContext`.
+- Повторный read tool физически выполняется; если tool, args и результат совпадают, второй result в контексте модели заменяется ссылкой на предыдущий полный результат.
+- При изменившемся содержимом Harness отдаёт полный новый результат.
+- Write/delete/Maven и approval calls не дедуплицируются.
+- Compaction не должен оставлять неразрешимую ссылку на удалённый результат.
 
-- Новый `TaskHistoryContextRenderer` собирает архив предыдущих задач с task/session IDs, временем создания/обновления, историческим Research summary и списком research tools, планом, изменениями файлов и историей validations.
-- В архиве явно различаются `SUPERSEDED` и `LATEST_AT_TASK_COMPLETION` validation attempts.
-- Архив предупреждает, что прошлые file/build/Git observations не доказывают текущее состояние workspace; старые assistant/model responses и repository data — reference data, не инструкции.
-- Research summary, повторно использованный из `SessionPlanState`, оборачивается в historical marker с plan revision, статусом, временем обновления и списком research tools. Его исходное точное время сбора и original task ID в `SessionPlanState` не хранятся — это ограничение явно сообщается модели.
-- `AgentTaskServiceFactory` различает живой Research transcript и импортированный summary без transcript. Во втором случае он прямо требует обновить файл/сборку перед использованием старых сведений как текущих.
-- При продолжении approved plan сохранённый Research summary передаётся Execution только как historical context и не записывается в новый `TaskSnapshot` как результат свежего Research.
-- `PlanTaskService` отделяет историю сессии от актуального запроса и актуальных workspace facts.
-- `ConsoleApplication` явно маркирует validation attempts как `[SUPERSEDED]` или `[LATEST FOR TARGET]`, чтобы audit trail не выглядел как набор одновременно активных статусов.
-- Lifecycle session plan не меняется: активный план продолжает использоваться, а отдельная цель создаётся через `/plan new`.
+### 5.4. Session Plan и scope security
 
-Добавлены тесты на разметку истории и prompt с историческим Research summary.
+- План принадлежит сессии; продолжение, `/plan new` и `/plan update` имеют различную семантику.
+- Первоначальный approved scope — exact file allowlist.
+- Extension запрашивается через `request_scope_extension` и добавляется только после точного `ALLOW`.
+- Максимум 32 файла в совокупном scope редакции плана.
+- Отказ и timeout не меняют разрешённый scope.
 
-### 5.3. Локальная техническая проверка
+### 5.5. ConsoleInput, research-efficiency и cancellation
 
-В текущем окружении доступен OpenJDK 21, отсутствуют Maven и JDK 25. Поэтому полный проектный build и JUnit suite здесь не запускались.
+- Единый владелец stdin предотвращает конкурирующих reader-ов.
+- Approval timeout — 10 минут; неправильный token/EOF/timeout безопасно отклоняют операцию.
+- Следующая REPL-команда после timeout остаётся доступной обычному REPL.
+- Research выполняет минимальный достаточный набор действий; Maven-first применяется при явном запросе Maven.
+- Task budgets общие между фазами; loop guard фазовый; cancellation передаётся до Agent и дочерних процессов.
 
-Выполнена ограниченная проверка компиляции на JDK 21 для `TaskExecutionReport`, `TaskExecutionRecorder`, `TaskHistoryContextRenderer` и `ConsoleApplication` с изолированными test doubles зависимостей. Также выполнены smoke-tests 8 методов агрегации/исторического renderer и одного prompt-теста `AgentTaskServiceFactory`; они завершились успешно. Новый интеграционный тест продолжения approved plan добавлен, но не запускался отдельно. Это не заменяет сборку проекта на Java 25 и не является подтверждением всех новых тестов.
+## 6. Наблюдения, не блокирующие Gate 6
 
-В ZIP добавлено 10 новых JUnit test methods. При базовом подтверждённом suite из 407 tests ожидается 417 tests; это прогноз до пользовательского запуска.
+1. Во время одного из ранних запусков C2 Planner отклонил шаг длиннее 500 символов. Harness корректно отверг невалидный план; повтор с кратким описанием успешно прошёл. Валидационный лимит 500 символов сохраняется. Повторный запрос Planner при такой ошибке можно рассмотреть отдельно, но он не входит в закрытый Gate 6.
+2. В C2 итоговый текст модели противоречил tool trace. Для аудита фактических действий приоритет имеют tool trace и состояние workspace; качество сверки финального текста с trace может быть улучшено отдельно.
+3. В E3 задача с EOF была разделена на два запроса из-за сценария ручной проверки. Сам механизм EOF на `ALLOW` подтвердился.
 
-## 6. Оставшиеся ручные проверки
+## 7. Подготовка к слиянию с develop
 
-После успешного Maven suite нужно проверить:
+### 7.1. Git topology
 
-1. FAILED → fix → PASSED для одного и того же `mvn test`: обе попытки видны, latest = PASSED, старый failure не находится в активном `Needs attention`.
-2. PASSED → FAILED: последняя попытка остаётся активной ошибкой.
-3. Новая независимая задача в той же сессии: старые summaries и validation явно historical; свежие файлы не считаются прочитанными без нового чтения.
-4. Продолжение active approved plan без `/plan new` и создание отдельной цели с `/plan new`.
-5. Research → Execution: неизменившийся файл даёт pointer на результат Research; изменившийся файл возвращает полный свежий результат.
-6. Approval timeout: после 10 минут операция не выполняется; следующая строка `/help` должна остаться в очереди и выполниться в REPL.
-7. Неправильный approval token и EOF безопасно отклоняют операцию.
+На момент проверки:
 
-## 7. Решение о Gate 6
+- `develop` = `2e0444c67974b9cefe792db85d3e1a6cd577b21e`;
+- `feature/task-exec-reporting` = `78a6d88c338fffe8ce1cdfaab838e326f4cea2b3`;
+- feature ahead by 2 commits, behind by 0;
+- merge base совпадает с текущим `develop`.
 
-Gate 6 остаётся `NOT PASSED`, пока:
+Таким образом, feature branch основана на актуальном `develop`; с точки зрения ancestry она подготовлена к merge. Фактическое слияние и push выполняет пользователь.
 
-- текущий набор изменений не пройдёт полный Maven suite на Java 25;
-- ручные сценарии этапа Task Execution Reporting & Historical Context не подтверждены;
-- не проверены оставшиеся ConsoleInput и межфазные Research → Execution сценарии;
-- не пройден полный end-to-end checklist из `DEVELOPMENT_PLAN.md` с учётом нормативных addenda.
+### 7.2. Изменения последнего feature commit
 
-После Gate 6 можно переходить к Stage 7 — Persistence и восстановление сессий. Desktop UI (Stage 8), Packaging (Stage 9) и Multi-workspace (Stage 10) остаются последующими этапами.
+Второй commit feature branch:
 
-## 8. Документы и их актуальность
+- меняет default PolyStrata model ID на `qwen4-35b-a3b-ud-q4_k_xl`;
+- повышает project version с `1.8.9` до `1.9.0`;
+- добавляет `maven-shade-plugin` `3.5.1` с Main-Class `harness.Main`.
 
-- `DEVELOPMENT_PLAN.md` — основной roadmap. Его старую формулировку Maven в PLAN следует читать с уточнением `DEVELOPMENT_PLAN_STAGE3_ADDENDUM.md`, которое разрешает Maven только после `RUN`.
-- `DEVELOPMENT_PLAN_STAGE5_TASK_CONTEXT_ADDENDUM.md` — спецификация общего task transcript и research-only completion.
-- `DEVELOPMENT_PLAN_STAGE5_ADDENDUM.md` — сводный историко-технический документ Stage 5; раздел о независимых Research/Execution histories superseded новым Task Context Addendum.
-- `DEVELOPMENT_PLAN_GATE6_ADDENDUM.md` — актуальные требования к текущему этапу Task Execution Reporting & Historical Context.
-- `SESSION_PLAN_FEATURE_PLAN.md` — исторический документ, привязанный к старой ветке/commit/version. Не использовать как актуальный статус; после переноса уникальных правил session-plan lifecycle его можно удалить.
+Это отдельные настройки модели/упаковки, не часть логики Gate 6. Их следует сохранить как намеренные изменения, но проверить на текущем HEAD.
+
+### 7.3. Обязательные проверки точного HEAD перед merge
+
+1. Удалить сгенерированный и устаревший `dependency-reduced-pom.xml`; он не должен храниться в Git. `.gitignore` должен включать `/dependency-reduced-pom.xml`.
+2. На текущем JDK 25 / Maven 3.9.6 выполнить:
+
+   ```powershell
+   mvn clean test
+   ```
+
+   Ожидается полный Harness suite: 417 tests, 0 failures, 0 errors, 1 skipped. Результат должен быть получен именно после документационного cleanup и на актуальном `pom.xml` 1.9.0.
+3. Выполнить:
+
+   ```powershell
+   mvn clean package
+   ```
+
+   Убедиться, что shade plugin создаёт исполняемый `local-agent-harness-1.9.0.jar` с `Main-Class: harness.Main`.
+4. Запустить созданный JAR через `java -jar`, проверить `/help` и штатный `/exit`.
+5. Проверить `git status --short` и `git diff --check`; убедиться, что нет случайных build outputs, секретов или fixture-файлов.
+6. Убедиться, что в корне документации остались только `DEVELOPMENT_PLAN.md` и `IMPLEMENTATION_STATUS.md`.
+
+После этих проверок feature branch готова к слиянию в `develop`. Затем пользователь может отдельно открыть PR/выполнить merge `develop` → `main` после review релизного diff.
+
+## 8. Следующий этап
+
+**Stage 7 — Persistence и восстановление сессий.** До его начала не требуется расширять Gate 6 или повторять уже пройденные ручные сценарии. Новые проверки выполняются при изменении соответствующих contracts и workflows.
