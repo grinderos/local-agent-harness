@@ -183,25 +183,60 @@ E3 был выполнен в двух последовательных зада
 
 ## 8. Stage 7 — Persistence и восстановление сессий
 
-**Статус: IN PROGRESS.** Релиз `1.9.0` перенесён в `main`; разработка Stage 7 ведётся в `feature/persistence-session-repository`.
+**Статус: IN PROGRESS.** Разработка ведётся в `feature/persistence-session-repository`. Версия проекта в `pom.xml` на проверенной базе ветки — `1.9.1`; в рамках текущего подэтапа версию и зависимости менять не требуется.
 
 ### 8.1. Решение по хранению
 
-- Для первой версии выбран JSON на базе существующего Jackson; новая зависимость не добавляется.
+- Выбран JSON на базе существующего Jackson; новая зависимость не добавляется.
 - Каталог по умолчанию: `${user.home}/.local-agent-harness`; переопределение — `HARNESS_DATA_DIR`.
-- Сессии и задачи хранятся раздельно в `sessions.json` и `tasks.json`.
-- Формат версионируется через `schemaVersion`; неизвестная версия и повреждённые данные не должны молча сбрасываться.
-- Обновление JSON-файла выполняется через временный файл и замену готового snapshot.
+- Сессии и задачи хранятся раздельно: `sessions.json` и `tasks.json`.
+- Оба формата используют `schemaVersion`; неизвестная версия и повреждённый файл должны приводить к явной ошибке.
+- Запись выполняется во временный файл в том же каталоге и заменяет предыдущий файл только после успешной сериализации.
 
-### 8.2. Stage 7.1 — SessionRepository
+### 8.2. Stage 7.1 — Session persistence — PASS
 
-Подготовлена первая реализация `JsonSessionRepository` и подключение её в `Main`:
+Реализован и подключён `JsonSessionRepository`:
 
-- сохраняются session id/title/mode/workspace/model settings/messages/plan state;
-- `Path`, `Instant` и `Duration` сериализуются в DTO как строки;
-- API key value не сохраняется; сохраняется только имя environment variable;
-- `InMemoryTaskRepository` пока остаётся без изменений — task persistence относится к следующему подэтапу.
+- сохраняются ID/title/mode/workspace/model settings/messages/plan state;
+- `Path`, `Instant` и `Duration` сериализуются через persistence DTO в строковом виде;
+- API key value не сохраняется; хранится только имя environment variable;
+- отсутствующий файл создаёт пустое хранилище; повреждённый JSON, неизвестная версия schema и повторяющиеся IDs отклоняются;
+- запись выполняется через временный файл и замену готового snapshot; при ошибке записи состояние repository в памяти откатывается.
 
-Добавлены unit tests для round-trip полной сессии с сообщениями и approved plan, порядка сессий, удаления, отсутствующего файла, неподдерживаемой версии schema, повреждённого JSON и повторяющихся session IDs. Проверки Stage 7 ещё не запускались на целевом JDK 25; этот подэтап не считается завершённым до получения Maven-результата и ручного restart-теста.
+**Подтверждение пользователя от 2026-12-22:**
 
-**Открытый security item:** произвольный текст пользовательских сообщений может содержать секреты. Текущая реализация не выполняет универсальную redaction такого текста; политика редактирования/исключения чувствительного содержимого должна быть согласована до закрытия Stage 7.
+```text
+Tests run: 426, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+Дополнительно вручную подтверждены:
+
+- после перезапуска приложения сохранился прежний session ID;
+- следующий вопрос без явного повторения темы был обработан моделью с учётом предыдущего диалога;
+- пользователь проверил `sessions.json` и подтвердил наличие сохранённой информации.
+
+Console REPL не печатает старые сообщения в консоль при старте и показывает обычную стартовую строку. Это ожидаемое текущее поведение frontend, а не потеря истории: сообщения восстановлены в `ChatSession.messages()` и доступны Application Layer. Отображение transcript в окне чата относится к Stage 8 — Desktop UI; в Stage 7 ради этого не добавляется console-specific логика.
+
+### 8.3. Stage 7.2 — Task persistence — IMPLEMENTATION PREPARED, VALIDATION PENDING
+
+Подготовлена реализация `JsonTaskRepository` и подключение `tasks.json` в `Main`:
+
+- постоянная реализация существующего `TaskRepository`; контракт и `TaskManager` не изменяются;
+- сохраняются все поля `TaskSnapshot`: IDs, mode/state, user request, Research summary/tool names, `AgentPlan`, approval, response/failure и timestamps;
+- полностью сохраняется `TaskExecutionReport`: `toolExecutions`, `fileChanges`, все `validations`, `attentionItems`, `startedAt` и `completedAt`;
+- вложенные timestamps и enum values представлены в persistence DTO явно; дополнительный Jackson module не нужен;
+- `schemaVersion`, проверка duplicate task IDs, отказ на повреждённом/неподдерживаемом формате;
+- временный файл + atomic replace (с обычным replace fallback при неподдерживаемом `ATOMIC_MOVE`);
+- rollback in-memory snapshot и save order, если запись на диск завершилась ошибкой;
+- сохранение порядка задач с одинаковым `updatedAt`.
+
+Добавлены 9 unit tests для task repository и 1 integration test, проверяющий, что после повторного открытия хранилища историческая задача и Maven результат снова попадают в historical task context.
+
+Последний пользовательский Maven suite до применения Stage 7.2: **426 tests, 0 failures, 0 errors, 1 skipped**. Новые тесты ещё не запускались пользователем на целевом JDK 25; ожидаемый полный suite при неизменной базе — 436 tests, 0 failures, 0 errors, 1 skipped.
+
+### 8.4. Ограничения и следующие проверки
+
+- Пока `TaskExecutionReport` сохраняется при завершении задачи. При аварийном завершении процесса посреди задачи последний snapshot может остаться в нетерминальном состоянии и не содержать событий, которые ещё находились в оперативном `TaskExecutionRecorder`. Автоматическое возобновление таких задач запрещено; обработка stale tasks относится к 7.3.
+- `tasks.json` содержит введённые пользователем запросы, Research summary, планы и execution report. Они могут содержать чувствительные сведения; универсальная redaction policy ещё не реализована.
+- После 7.2 предстоит 7.3 — recovery нетерминальных задач и проверка связности session/task; затем 7.4 — version migration, backup/retention и политика чувствительных данных.
