@@ -20,7 +20,7 @@ import harness.console.approval.ConsoleApprovalHandler;
 import harness.console.event.ConsoleEventPublisher;
 import harness.execution.ProcessCommandExecutor;
 import harness.persistence.session.JsonSessionRepository;
-import harness.persistence.task.InMemoryTaskRepository;
+import harness.persistence.task.JsonTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
 import java.time.Duration;
@@ -29,6 +29,7 @@ import java.time.Duration;
 public final class Main {
 
     private static final String SESSION_STORE_FILE = "sessions.json";
+    private static final String TASK_STORE_FILE = "tasks.json";
 
     private Main() {
     }
@@ -75,7 +76,7 @@ public final class Main {
                     planTaskService,
                     agentTaskServiceFactory,
                     approvalHandler,
-                    new InMemoryTaskRepository(),
+                    new JsonTaskRepository(appConfig.dataDirectory().resolve(TASK_STORE_FILE)),
                     eventPublisher,
                     taskBudgetSettings
             );
