@@ -19,7 +19,7 @@ import harness.console.ConsoleInput;
 import harness.console.approval.ConsoleApprovalHandler;
 import harness.console.event.ConsoleEventPublisher;
 import harness.execution.ProcessCommandExecutor;
-import harness.persistence.session.InMemorySessionRepository;
+import harness.persistence.session.JsonSessionRepository;
 import harness.persistence.task.InMemoryTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
@@ -27,6 +27,8 @@ import java.time.Duration;
 
 /** Application bootstrap. Interactive behavior remains in the Console Frontend. */
 public final class Main {
+
+    private static final String SESSION_STORE_FILE = "sessions.json";
 
     private Main() {
     }
@@ -39,7 +41,8 @@ public final class Main {
                 appConfig.maxTaskToolCalls(),
                 appConfig.maxIdenticalToolCalls()
         );
-        SessionService sessionService = new SessionService(new InMemorySessionRepository(), appConfig);
+        SessionService sessionService = new SessionService(
+                new JsonSessionRepository(appConfig.dataDirectory().resolve(SESSION_STORE_FILE)), appConfig);
         ChatClientProvider chatClientProvider = new ChatClientFactory();
 
         try (ConsoleInput consoleInput = new ConsoleInput(System.in)) {

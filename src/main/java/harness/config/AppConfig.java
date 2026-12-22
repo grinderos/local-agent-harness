@@ -17,7 +17,8 @@ public record AppConfig(
         int maxToolResultChars,
         int maxTaskDurationSeconds,
         int maxTaskToolCalls,
-        int maxIdenticalToolCalls
+        int maxIdenticalToolCalls,
+        Path dataDirectory
 ) {
 
     public static final int DEFAULT_MAX_REQUEST_CONTEXT_CHARS = 100_000;
@@ -27,10 +28,9 @@ public record AppConfig(
     public static final int DEFAULT_MAX_IDENTICAL_TOOL_CALLS = 2;
     public static final String API_KEY_ENV = "HARNESS_API_KEY_ENV";
     public static final String WORKSPACE_KEY_ENV = "HARNESS_WORKSPACE";
+    public static final String DATA_DIRECTORY_ENV = "HARNESS_DATA_DIR";
 
-    /**
-     * Retained for callers that construct configuration directly in tests or integrations.
-     */
+    /** Retained for callers that construct configuration directly in tests or integrations. */
     public AppConfig(ModelSettings defaultModelSettings, Path defaultWorkspace, int maxAgentIterations) {
         this(
                 defaultModelSettings,
@@ -41,9 +41,7 @@ public record AppConfig(
         );
     }
 
-    /**
-     * Retained for callers that already supply the Stage 5.1 context limits.
-     */
+    /** Retained for callers that already supply the Stage 5.1 context limits. */
     public AppConfig(
             ModelSettings defaultModelSettings,
             Path defaultWorkspace,
@@ -59,14 +57,41 @@ public record AppConfig(
                 maxToolResultChars,
                 DEFAULT_MAX_TASK_DURATION_SECONDS,
                 DEFAULT_MAX_TASK_TOOL_CALLS,
-                DEFAULT_MAX_IDENTICAL_TOOL_CALLS);
+                DEFAULT_MAX_IDENTICAL_TOOL_CALLS
+        );
+    }
+
+    /** Retained for callers that already supply task budget settings. */
+    public AppConfig(
+            ModelSettings defaultModelSettings,
+            Path defaultWorkspace,
+            int maxAgentIterations,
+            int maxRequestContextChars,
+            int maxToolResultChars,
+            int maxTaskDurationSeconds,
+            int maxTaskToolCalls,
+            int maxIdenticalToolCalls
+    ) {
+        this(
+                defaultModelSettings,
+                defaultWorkspace,
+                maxAgentIterations,
+                maxRequestContextChars,
+                maxToolResultChars,
+                maxTaskDurationSeconds,
+                maxTaskToolCalls,
+                maxIdenticalToolCalls,
+                defaultDataDirectory()
+        );
     }
 
     public AppConfig {
         Objects.requireNonNull(defaultModelSettings, "Default model settings must not be null");
         Objects.requireNonNull(defaultWorkspace, "Default workspace must not be null");
+        Objects.requireNonNull(dataDirectory, "Data directory must not be null");
 
         defaultWorkspace = defaultWorkspace.toAbsolutePath().normalize();
+        dataDirectory = dataDirectory.toAbsolutePath().normalize();
 
         if (maxAgentIterations <= 0) {
             throw new IllegalArgumentException("Max agent iterations must be greater than zero");
@@ -90,16 +115,14 @@ public record AppConfig(
         }
     }
 
-    /**
-     * Loads configuration from process environment variables.
-     */
+    /** Loads configuration from process environment variables. */
     public static AppConfig load() {
         return fromEnvironment(System.getenv(), Path.of(System.getProperty("user.dir")));
     }
 
     /**
      * Separated from load() to make configuration parsing deterministic and testable.
-     * Supported variables include provider, workspace, context limits and task budgets.
+     * Supported variables include provider, workspace, data directory, context limits and task budgets.
      */
     public static AppConfig fromEnvironment(Map<String, String> environment, Path workingDirectory) {
         Objects.requireNonNull(environment, "Environment must not be null");
@@ -147,6 +170,15 @@ public record AppConfig(
                 valueOrDefault(environment, WORKSPACE_KEY_ENV, workingDirectory.toString())
         );
 
+        Path configuredDataDirectory = Path.of(valueOrDefault(
+                environment,
+                DATA_DIRECTORY_ENV,
+                defaultDataDirectory().toString()
+        ));
+        if (!configuredDataDirectory.isAbsolute()) {
+            configuredDataDirectory = workingDirectory.resolve(configuredDataDirectory);
+        }
+
         int maxAgentIterations = parsePositiveInt(environment, "HARNESS_MAX_AGENT_ITERATIONS", 50);
         int maxRequestContextChars = parsePositiveInt(
                 environment, "HARNESS_MAX_REQUEST_CONTEXT_CHARS", DEFAULT_MAX_REQUEST_CONTEXT_CHARS);
@@ -167,8 +199,15 @@ public record AppConfig(
                 maxToolResultChars,
                 maxTaskDurationSeconds,
                 maxTaskToolCalls,
-                maxIdenticalToolCalls
+                maxIdenticalToolCalls,
+                configuredDataDirectory
         );
+    }
+
+    private static Path defaultDataDirectory() {
+        String userHome = System.getProperty("user.home");
+        Path baseDirectory = userHome == null || userHome.isBlank() ? Path.of(".") : Path.of(userHome);
+        return baseDirectory.resolve(".local-agent-harness");
     }
 
     private static String valueOrDefault(Map<String, String> environment, String name, String defaultValue) {
