@@ -4,6 +4,7 @@ import harness.agent.planning.AgentPlan;
 import harness.config.RunMode;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -91,12 +92,16 @@ public record TaskSnapshot(
             case PLAN_REJECTED -> TaskExecutionReport.CompletionReason.PLAN_REJECTED;
             case FAILED -> TaskExecutionReport.CompletionReason.FAILED;
             case CANCELLED -> TaskExecutionReport.CompletionReason.CANCELLED;
+            case INTERRUPTED -> TaskExecutionReport.CompletionReason.INTERRUPTED;
             case NEW, RESEARCHING, PLANNING, WAITING_APPROVAL, RUNNING ->
                     throw new IllegalArgumentException("Task state is not terminal: " + state);
         };
-        List<String> attentionItems = state == TaskState.FAILED
-                ? List.of("Task failed; see the task failure field for the diagnostic.")
-                : List.of();
+        List<String> attentionItems = switch (state) {
+            case FAILED -> List.of("Task failed; see the task failure field for the diagnostic.");
+            case INTERRUPTED -> List.of(
+                    "Task was interrupted when the application stopped. It was not resumed automatically.");
+            default -> List.of();
+        };
         return new TaskExecutionReport(reason, List.of(), List.of(), List.of(), attentionItems,
                 createdAt, updatedAt);
     }
@@ -107,6 +112,51 @@ public record TaskSnapshot(
                 UUID.randomUUID(), sessionId, mode, userRequest, TaskState.NEW,
                 null, List.of(), null, null, null, null,
                 TaskExecutionReport.inProgress(now), now, now
+        );
+    }
+
+    /**
+     * Converts a persisted non-terminal snapshot into a terminal interruption record.
+     * Any structured facts already present in the snapshot are retained. The task is never
+     * resumed automatically after this transition.
+     */
+    public TaskSnapshot markInterrupted(String reason) {
+        if (state.isTerminal()) {
+            return this;
+        }
+
+        String interruptionReason = reason == null || reason.isBlank()
+                ? "The application stopped before this task completed. It was not resumed automatically."
+                : reason.trim();
+        Instant interruptedAt = Instant.now();
+        if (interruptedAt.isBefore(updatedAt)) {
+            interruptedAt = updatedAt;
+        }
+        if (interruptedAt.isBefore(executionReport.startedAt())) {
+            interruptedAt = executionReport.startedAt();
+        }
+
+        List<String> attentionItems = new ArrayList<>(executionReport.attentionItems());
+        String attentionMessage = "Task was interrupted because the application stopped before completion. "
+                + "It was not resumed automatically.";
+        if (!attentionItems.contains(attentionMessage)) {
+            attentionItems.add(attentionMessage);
+        }
+
+        TaskExecutionReport interruptedReport = new TaskExecutionReport(
+                TaskExecutionReport.CompletionReason.INTERRUPTED,
+                executionReport.toolExecutions(),
+                executionReport.fileChanges(),
+                executionReport.validations(),
+                attentionItems,
+                executionReport.startedAt(),
+                interruptedAt
+        );
+
+        return new TaskSnapshot(
+                id, sessionId, mode, userRequest, TaskState.INTERRUPTED,
+                researchSummary, researchToolNames, plan, planApproved, response,
+                interruptionReason, interruptedReport, createdAt, interruptedAt
         );
     }
 

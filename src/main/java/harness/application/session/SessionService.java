@@ -47,6 +47,11 @@ public class SessionService {
         return sessionRepository.findAll();
     }
 
+    /** Persists an explicit session activation so it becomes the default after an application restart. */
+    public ChatSession markActive(UUID sessionId) {
+        return update(sessionId, ChatSession::markActive);
+    }
+
     public ChatSession renameSession(UUID sessionId, String title) {
         return update(sessionId, session -> session.withTitle(title));
     }
@@ -90,6 +95,7 @@ public class SessionService {
         return update(sessionId, ChatSession::withoutPlanState);
     }
 
+    /** Deletes a session record. Production UI should use SessionDeletionService to also remove task history. */
     public boolean deleteSession(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         return sessionRepository.deleteById(sessionId);

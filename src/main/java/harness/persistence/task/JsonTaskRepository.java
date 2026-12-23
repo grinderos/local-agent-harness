@@ -6,7 +6,6 @@ import harness.agent.planning.AgentPlan;
 import harness.application.task.TaskExecutionReport;
 import harness.application.task.TaskRepository;
 import harness.application.task.TaskSnapshot;
-import harness.application.task.TaskState;
 import harness.config.RunMode;
 
 import java.io.IOException;
@@ -37,7 +36,8 @@ import java.util.UUID;
  */
 public final class JsonTaskRepository implements TaskRepository {
 
-    public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final int LEGACY_SCHEMA_VERSION = 1;
+    public static final int CURRENT_SCHEMA_VERSION = 2;
 
     private final Path storageFile;
     private final ObjectMapper objectMapper;
@@ -80,6 +80,11 @@ public final class JsonTaskRepository implements TaskRepository {
     }
 
     @Override
+    public synchronized List<TaskSnapshot> findAll() {
+        return List.copyOf(orderedTasks());
+    }
+
+    @Override
     public synchronized List<TaskSnapshot> findBySessionId(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         List<TaskSnapshot> result = new ArrayList<>();
@@ -90,6 +95,44 @@ public final class JsonTaskRepository implements TaskRepository {
         }
         result.sort(taskOrder());
         return List.copyOf(result);
+    }
+
+    /**
+     * Removes all tasks owned by a session and persists the resulting snapshot as one operation.
+     * If persistence fails, both the in-memory records and their ordering are restored.
+     */
+    @Override
+    public synchronized List<TaskSnapshot> deleteBySessionId(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+
+        List<TaskSnapshot> removedTasks = new ArrayList<>();
+        Map<UUID, Long> removedOrders = new HashMap<>();
+        for (TaskSnapshot task : tasks.values()) {
+            if (task.sessionId().equals(sessionId)) {
+                removedTasks.add(task);
+                removedOrders.put(task.id(), saveOrder.get(task.id()));
+            }
+        }
+        if (removedTasks.isEmpty()) {
+            return List.of();
+        }
+
+        long previousNextSaveOrder = nextSaveOrder;
+        removedTasks.forEach(task -> {
+            tasks.remove(task.id());
+            saveOrder.remove(task.id());
+        });
+        try {
+            persist();
+            return List.copyOf(removedTasks);
+        } catch (RuntimeException exception) {
+            removedTasks.forEach(task -> {
+                tasks.put(task.id(), task);
+                saveOrder.put(task.id(), removedOrders.get(task.id()));
+            });
+            nextSaveOrder = previousNextSaveOrder;
+            throw exception;
+        }
     }
 
     private void load() {
@@ -108,11 +151,13 @@ public final class JsonTaskRepository implements TaskRepository {
             if (document == null) {
                 throw new TaskPersistenceException("Task storage file is empty: " + storageFile);
             }
-            if (document.schemaVersion() != CURRENT_SCHEMA_VERSION) {
+            if (document.schemaVersion() != LEGACY_SCHEMA_VERSION
+                    && document.schemaVersion() != CURRENT_SCHEMA_VERSION) {
                 throw new TaskPersistenceException(
                         "Unsupported task storage schema version " + document.schemaVersion()
                                 + " in " + storageFile
-                                + "; supported version is " + CURRENT_SCHEMA_VERSION);
+                                + "; supported versions are " + LEGACY_SCHEMA_VERSION
+                                + " and " + CURRENT_SCHEMA_VERSION);
             }
             if (document.tasks() == null) {
                 throw new TaskPersistenceException("Task storage does not contain a tasks array: " + storageFile);
@@ -238,7 +283,7 @@ public final class JsonTaskRepository implements TaskRepository {
                 UUID.fromString(document.sessionId()),
                 RunMode.valueOf(document.mode()),
                 document.userRequest(),
-                TaskState.valueOf(document.state()),
+                harness.application.task.TaskState.valueOf(document.state()),
                 document.researchSummary(),
                 document.researchToolNames(),
                 document.plan(),

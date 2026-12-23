@@ -389,6 +389,7 @@ final class TaskExecutionRecorder {
             case PLAN_REJECTED -> CompletionReason.PLAN_REJECTED;
             case CANCELLED -> CompletionReason.CANCELLED;
             case FAILED -> iterationLimitReached ? CompletionReason.ITERATION_LIMIT : CompletionReason.FAILED;
+            case INTERRUPTED -> CompletionReason.INTERRUPTED;
             case NEW, RESEARCHING, PLANNING, WAITING_APPROVAL, RUNNING ->
                     throw new IllegalArgumentException("Task is not in a terminal state: " + terminalState);
         };

@@ -13,7 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** In-memory task storage used until task persistence is introduced. */
+/** In-memory task storage used by tests and non-persistent integrations. */
 public final class InMemoryTaskRepository implements TaskRepository {
 
     private final Map<UUID, TaskSnapshot> tasks = new LinkedHashMap<>();
@@ -35,6 +35,13 @@ public final class InMemoryTaskRepository implements TaskRepository {
     }
 
     @Override
+    public synchronized List<TaskSnapshot> findAll() {
+        List<TaskSnapshot> result = new ArrayList<>(tasks.values());
+        result.sort(taskOrder());
+        return List.copyOf(result);
+    }
+
+    @Override
     public synchronized List<TaskSnapshot> findBySessionId(UUID sessionId) {
         Objects.requireNonNull(sessionId, "Session id must not be null");
         List<TaskSnapshot> result = new ArrayList<>();
@@ -43,10 +50,32 @@ public final class InMemoryTaskRepository implements TaskRepository {
                 result.add(task);
             }
         }
-        result.sort(Comparator.comparing(TaskSnapshot::updatedAt).reversed()
+        result.sort(taskOrder());
+        return List.copyOf(result);
+    }
+
+    @Override
+    public synchronized List<TaskSnapshot> deleteBySessionId(UUID sessionId) {
+        Objects.requireNonNull(sessionId, "Session id must not be null");
+        List<TaskSnapshot> removed = new ArrayList<>();
+        List<UUID> removedIds = new ArrayList<>();
+        for (TaskSnapshot task : tasks.values()) {
+            if (task.sessionId().equals(sessionId)) {
+                removed.add(task);
+                removedIds.add(task.id());
+            }
+        }
+        removedIds.forEach(id -> {
+            tasks.remove(id);
+            saveOrder.remove(id);
+        });
+        return List.copyOf(removed);
+    }
+
+    private Comparator<TaskSnapshot> taskOrder() {
+        return Comparator.comparing(TaskSnapshot::updatedAt).reversed()
                 .thenComparing(Comparator.comparingLong(
                         (TaskSnapshot task) -> saveOrder.get(task.id())
-                ).reversed()));
-        return List.copyOf(result);
+                ).reversed());
     }
 }

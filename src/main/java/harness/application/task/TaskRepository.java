@@ -11,5 +11,11 @@ public interface TaskRepository {
 
     Optional<TaskSnapshot> findById(UUID taskId);
 
+    /** Returns all task snapshots ordered by most recently updated first. */
+    List<TaskSnapshot> findAll();
+
     List<TaskSnapshot> findBySessionId(UUID sessionId);
+
+    /** Deletes and returns every task belonging to the supplied session. */
+    List<TaskSnapshot> deleteBySessionId(UUID sessionId);
 }

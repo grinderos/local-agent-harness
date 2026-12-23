@@ -71,10 +71,7 @@ public record TaskExecutionReport(
                 CompletionReason.IN_PROGRESS, List.of(), List.of(), List.of(), List.of(), startedAt, null);
     }
 
-    /**
-     * Latest completed validation attempt for each logical target, in chronological order.
-     * Approval rejections are not executions and are deliberately excluded.
-     */
+    /** Latest completed validation attempt for each logical target, in chronological order. */
     public List<ValidationResult> latestValidations() {
         return latestValidationAttempts(validations);
     }
@@ -131,7 +128,8 @@ public record TaskExecutionReport(
         PLAN_REJECTED,
         FAILED,
         ITERATION_LIMIT,
-        CANCELLED
+        CANCELLED,
+        INTERRUPTED
     }
 
     public enum Phase {
@@ -162,10 +160,7 @@ public record TaskExecutionReport(
         UNKNOWN
     }
 
-    /**
-     * One observed tool attempt. Arguments and raw tool output are deliberately omitted:
-     * they can contain source code, credentials or other sensitive workspace data.
-     */
+    /** One observed tool attempt. Arguments and raw tool output are deliberately omitted. */
     public record ToolExecution(
             Phase phase,
             String toolCallId,
@@ -244,12 +239,7 @@ public record TaskExecutionReport(
             }
         }
 
-        /**
-         * Stable grouping key for retries of the same validation target. For Maven this is the
-         * goal plus optional test class; flags such as {@code clean} do not create a new target.
-         * Unknown invocation formats fall back to the full normalized summary to avoid merging
-         * checks whose equivalence cannot be established.
-         */
+        /** Stable grouping key for retries of the same validation target. */
         public String logicalTargetKey() {
             String normalizedName = name.toLowerCase(Locale.ROOT);
             if ("maven".equals(normalizedName)) {

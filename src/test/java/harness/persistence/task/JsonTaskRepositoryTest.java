@@ -47,7 +47,8 @@ class JsonTaskRepositoryTest {
         assertEquals(original, restored);
         assertEquals(original.plan(), restored.plan());
         assertEquals(original.executionReport(), restored.executionReport());
-        assertEquals(1, new ObjectMapper().readTree(read(storageFile)).path("schemaVersion").intValue());
+        assertEquals(JsonTaskRepository.CURRENT_SCHEMA_VERSION,
+                new ObjectMapper().readTree(read(storageFile)).path("schemaVersion").intValue());
     }
 
     @Test

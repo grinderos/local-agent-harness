@@ -116,6 +116,11 @@ public record ChatSession(
         return copy(title, mode, workspace, modelSettings, messages, null);
     }
 
+    /** Updates recency when the user explicitly activates this session. */
+    public ChatSession markActive() {
+        return copy(title, mode, workspace, modelSettings, messages, planState);
+    }
+
     private ChatSession copy(
             String newTitle,
             RunMode newMode,

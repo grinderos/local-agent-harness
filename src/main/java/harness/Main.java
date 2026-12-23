@@ -8,10 +8,14 @@ import harness.application.approval.ApprovalHandler;
 import harness.application.chat.ChatService;
 import harness.application.event.ApplicationEventPublisher;
 import harness.application.message.ApplicationMessageService;
+import harness.application.session.SessionDeletionService;
+import harness.application.session.SessionRepository;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
 import harness.application.task.PlanTaskService;
 import harness.application.task.TaskManager;
+import harness.application.task.TaskRecoveryService;
+import harness.application.task.TaskRepository;
 import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.console.ConsoleApplication;
@@ -42,8 +46,28 @@ public final class Main {
                 appConfig.maxTaskToolCalls(),
                 appConfig.maxIdenticalToolCalls()
         );
-        SessionService sessionService = new SessionService(
-                new JsonSessionRepository(appConfig.dataDirectory().resolve(SESSION_STORE_FILE)), appConfig);
+
+        SessionRepository sessionRepository = new JsonSessionRepository(
+                appConfig.dataDirectory().resolve(SESSION_STORE_FILE));
+        TaskRepository taskRepository = new JsonTaskRepository(
+                appConfig.dataDirectory().resolve(TASK_STORE_FILE));
+
+        TaskRecoveryService.RecoveryResult recoveryResult =
+                new TaskRecoveryService(taskRepository, sessionRepository).recover();
+        System.Logger logger = System.getLogger(Main.class.getName());
+        if (recoveryResult.interruptedTaskCount() > 0) {
+            logger.log(System.Logger.Level.WARNING,
+                    "Marked {0} unfinished task(s) as INTERRUPTED after an application restart. "
+                            + "No task was resumed automatically.",
+                    recoveryResult.interruptedTaskCount());
+        }
+        if (recoveryResult.orphanedTaskCount() > 0) {
+            logger.log(System.Logger.Level.WARNING,
+                    "Found {0} task(s) referencing missing sessions. Their records were retained.",
+                    recoveryResult.orphanedTaskCount());
+        }
+
+        SessionService sessionService = new SessionService(sessionRepository, appConfig);
         ChatClientProvider chatClientProvider = new ChatClientFactory();
 
         try (ConsoleInput consoleInput = new ConsoleInput(System.in)) {
@@ -76,7 +100,7 @@ public final class Main {
                     planTaskService,
                     agentTaskServiceFactory,
                     approvalHandler,
-                    new JsonTaskRepository(appConfig.dataDirectory().resolve(TASK_STORE_FILE)),
+                    taskRepository,
                     eventPublisher,
                     taskBudgetSettings
             );
@@ -85,9 +109,11 @@ public final class Main {
                     chatService,
                     taskManager
             );
+            SessionDeletionService sessionDeletionService = new SessionDeletionService(
+                    sessionRepository, taskRepository, taskManager::isTaskRunning);
 
             ConsoleApplication console = new ConsoleApplication(
-                    consoleInput, System.out, sessionService, messageService);
+                    consoleInput, System.out, sessionService, messageService, sessionDeletionService);
             console.run();
         }
     }

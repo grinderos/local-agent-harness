@@ -4,6 +4,7 @@ import harness.application.message.ApplicationMessageService;
 import harness.application.message.SessionMessageResult;
 import harness.application.session.ChatSession;
 import harness.application.session.PlanCommand;
+import harness.application.session.SessionDeletionService;
 import harness.application.session.SessionService;
 import harness.application.task.TaskExecutionReport;
 import harness.application.task.TaskSnapshot;
@@ -34,6 +35,7 @@ public final class ConsoleApplication {
               /mode <chat|plan|agent>        Change the active session mode
               /sessions                     List known sessions
               /use <session-id>              Switch active session
+              /delete <session-id>           Delete a session and its task history
               /repo                         Show the active workspace
               /repo <directory>              Change the active workspace
               /model                        Show active model settings
@@ -48,25 +50,41 @@ public final class ConsoleApplication {
             CHAT sends a normal multi-turn conversation. PLAN researches the workspace with read-only tools
             and creates a draft plan without modifying files. AGENT asks for approval before first execution,
             then continues using the approved session plan. Use /plan new or /plan update to propose a revision.
+
+            Deleting a session permanently removes its messages, plan and associated task reports.
+            The console asks for the exact confirmation token DELETE before removal.
             """;
 
     private final ConsoleInput input;
     private final PrintStream output;
     private final SessionService sessionService;
     private final ApplicationMessageService messageService;
+    private final SessionDeletionService sessionDeletionService;
 
     private UUID activeSessionId;
 
+    /** Compatibility constructor for frontends/tests that do not expose session deletion. */
     public ConsoleApplication(
             ConsoleInput input,
             PrintStream output,
             SessionService sessionService,
             ApplicationMessageService messageService
     ) {
+        this(input, output, sessionService, messageService, null);
+    }
+
+    public ConsoleApplication(
+            ConsoleInput input,
+            PrintStream output,
+            SessionService sessionService,
+            ApplicationMessageService messageService,
+            SessionDeletionService sessionDeletionService
+    ) {
         this.input = Objects.requireNonNull(input, "Console input must not be null");
         this.output = Objects.requireNonNull(output, "Output stream must not be null");
         this.sessionService = Objects.requireNonNull(sessionService, "Session service must not be null");
         this.messageService = Objects.requireNonNull(messageService, "Application message service must not be null");
+        this.sessionDeletionService = sessionDeletionService;
     }
 
     /** Compatibility constructor; the Scanner is shared through the single ConsoleInput owner. */
@@ -78,7 +96,7 @@ public final class ConsoleApplication {
             SessionService sessionService,
             ApplicationMessageService messageService
     ) {
-        this(ConsoleInput.shared(scanner), output, sessionService, messageService);
+        this(ConsoleInput.shared(scanner), output, sessionService, messageService, null);
     }
 
     /** Starts the REPL and returns when /exit is entered or input reaches EOF. */
@@ -144,6 +162,7 @@ public final class ConsoleApplication {
                 case "mode" -> changeMode(arguments);
                 case "sessions" -> listSessions(arguments);
                 case "use" -> switchSession(arguments);
+                case "delete" -> deleteSession(arguments);
                 case "repo" -> changeWorkspace(arguments);
                 case "model" -> changeModel(arguments);
                 case "plan" -> queuePlanCommand(arguments);
@@ -241,19 +260,65 @@ public final class ConsoleApplication {
             throw new IllegalArgumentException("Usage: /use <session-id>");
         }
 
-        UUID sessionId;
-        try {
-            sessionId = UUID.fromString(arguments);
-        } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException("Session id must be a valid UUID");
-        }
-
-        ChatSession selected = sessionService.getSession(sessionId);
+        UUID sessionId = parseSessionId(arguments, "/use");
+        ChatSession selected = sessionService.markActive(sessionId);
         if (!selected.id().equals(activeSessionId)) {
             messageService.clearQueuedPlanCommand(activeSessionId);
         }
         activeSessionId = selected.id();
         output.println("Active session: " + selected.id());
+    }
+
+    private void deleteSession(String arguments) {
+        if (arguments.isBlank()) {
+            throw new IllegalArgumentException("Usage: /delete <session-id>");
+        }
+        if (sessionDeletionService == null) {
+            throw new IllegalStateException("Session deletion is not configured in this frontend instance");
+        }
+
+        UUID sessionId = parseSessionId(arguments, "/delete");
+        ChatSession sessionToDelete = sessionService.getSession(sessionId);
+        int associatedTaskCount = messageService.getTasksForSession(sessionId).size();
+        output.printf("Permanently delete session %s (%s) and %d associated task report(s)?%n",
+                sessionToDelete.id(), sessionToDelete.title(), associatedTaskCount);
+        output.println("Type DELETE on a separate line to confirm; any other input cancels.");
+        output.flush();
+
+        String confirmation = readLine().orElse("").trim();
+        if (!"DELETE".equals(confirmation)) {
+            output.println("Session deletion cancelled.");
+            return;
+        }
+
+        boolean deletingActiveSession = sessionId.equals(activeSessionId);
+        messageService.clearQueuedPlanCommand(sessionId);
+        SessionDeletionService.DeletionResult result = sessionDeletionService.deleteSession(sessionId);
+        output.printf("Deleted session %s and %d associated task record(s).%n",
+                result.sessionId(), result.deletedTaskCount());
+
+        if (deletingActiveSession) {
+            activateReplacementSession(sessionToDelete);
+        }
+    }
+
+    private void activateReplacementSession(ChatSession deletedSession) {
+        List<ChatSession> remaining = sessionService.getSessions();
+        if (remaining.isEmpty()) {
+            activeSessionId = sessionService.createSession(
+                    RunMode.CHAT, deletedSession.workspace(), deletedSession.modelSettings()).id();
+        } else {
+            activeSessionId = sessionService.markActive(remaining.getFirst().id()).id();
+        }
+        output.println("Active session: " + activeSessionId);
+    }
+
+    private UUID parseSessionId(String value, String command) {
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Usage: " + command + " <valid-session-uuid>");
+        }
     }
 
     private void changeWorkspace(String arguments) {
