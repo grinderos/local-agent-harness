@@ -81,7 +81,7 @@ public class TaskPlanner {
                                                     "properties", Map.of(
                                                             "id", Map.of("type", "integer", "minimum", 1),
                                                             "description", Map.of("type", "string", "minLength", 1,
-                                                                    "maxLength", 500)
+                                                                    "maxLength", 1500)
                                                     ),
                                                     "required", List.of("id", "description"),
                                                     "additionalProperties", false

@@ -69,6 +69,8 @@ class WorkspaceResearchServiceTest {
             assertTrue(prompt.contains("make that requested Maven operation the FIRST tool call"));
             assertTrue(prompt.contains("Only perform a whole-workspace/project scan when the user explicitly asks"));
             assertTrue(prompt.contains("Do not enumerate folders"));
+            assertTrue(prompt.contains("pass the exact file path to search only that file"));
+            assertTrue(prompt.contains("pass the narrowest relevant directory when searching across files"));
         }
     }
 

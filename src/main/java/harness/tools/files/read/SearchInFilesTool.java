@@ -64,10 +64,12 @@ public class SearchInFilesTool implements AgentTool {
                     new FunctionDefinition(
                             "search_in_files",
                             "Search for a literal text fragment inside supported text files. " +
-                            "Matching is case-insensitive by default." +
+                            "The path can point to one supported text file (searches only that file) " +
+                            "or to a directory (searches recursively). " +
+                            "Matching is case-insensitive by default. " +
                             "Returns workspace-relative file paths, line numbers and snippets. " +
                             "This is substring search, not regular expression search. " +
-                            "Skips common build and IDE directories. " +
+                            "Skips common build and IDE directories when searching a directory. " +
                             "Maximum file size: 1 MB. " +
                             "Maximum traversal depth: 20.",
                             Map.of(
@@ -76,7 +78,8 @@ public class SearchInFilesTool implements AgentTool {
                                             "path", Map.of(
                                                     "type", "string",
                                                     "description",
-                                                    "Directory to start searching from"
+                                                    "Existing path inside the workspace: either one supported text file " +
+                                                    "to search only that file, or a directory to search recursively."
                                             ),
                                             "query", Map.of(
                                                     "type", "string",
@@ -123,16 +126,25 @@ public class SearchInFilesTool implements AgentTool {
         int maxResults = getMaxResults(arguments);
         boolean caseSensitive = getCaseSensitive(arguments);
 
-        Path searchRoot = pathResolver.resolveExisting(requestedPath);
+        Path searchPath = pathResolver.resolveExisting(requestedPath);
 
-        if (!Files.isDirectory(searchRoot, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException("Search path is not a directory: " + requestedPath);
+        if (Files.isDirectory(searchPath, LinkOption.NOFOLLOW_LINKS)) {
+            return searchDirectory(searchPath, query, maxResults, caseSensitive);
         }
-        return search(searchRoot, query, maxResults, caseSensitive);
+
+        if (Files.isRegularFile(searchPath, LinkOption.NOFOLLOW_LINKS)) {
+            if (!isSupportedTextFile(searchPath)) {
+                throw new IllegalArgumentException(
+                        "Unsupported text file type for search_in_files: " + requestedPath);
+            }
+            return searchSingleFile(searchPath, query, maxResults, caseSensitive);
+        }
+
+        throw new IllegalArgumentException(
+                "Search path is neither a supported text file nor a directory: " + requestedPath);
     }
 
-    private String search(Path searchRoot, String query, int maxResults, boolean caseSensitive) {
-
+    private String searchDirectory(Path searchRoot, String query, int maxResults, boolean caseSensitive) {
         String normalizedQuery = caseSensitive ? query : query.toLowerCase(Locale.ROOT);
 
         SearchStats stats = new SearchStats();
@@ -152,9 +164,23 @@ public class SearchInFilesTool implements AgentTool {
         return formatResults(stats, maxResults);
     }
 
+    private String searchSingleFile(Path file, String query, int maxResults, boolean caseSensitive) {
+        String normalizedQuery = caseSensitive ? query : query.toLowerCase(Locale.ROOT);
+        SearchStats stats = new SearchStats();
+
+        try {
+            searchFile(file, normalizedQuery, caseSensitive, maxResults, stats);
+        } catch (IOException e) {
+            // A file that cannot be read is reported in the statistics, just as during directory traversal.
+            stats.skippedUnreadableFiles++;
+        }
+
+        return formatResults(stats, maxResults);
+    }
+
     private void searchFile(Path file, String normalizedQuery, boolean caseSensitive, int maxResults, SearchStats stats) throws IOException {
 
-        // Не читаем файлы, превышающие установленный размер.
+        // Do not read files that exceed the configured size limit.
         if (Files.size(file) > MAX_FILE_SIZE_BYTES) {
             stats.skippedLargeFiles++;
             return;
@@ -177,8 +203,7 @@ public class SearchInFilesTool implements AgentTool {
                     continue;
                 }
 
-                // Если достигли лимита, проверяем наличие
-                // ещё одного совпадения и завершаем обход.
+                // Once the limit is reached, look for one additional match to detect truncation.
                 if (stats.matches.size() >= maxResults) {
                     stats.truncated = true;
                     return;
@@ -370,8 +395,7 @@ public class SearchInFilesTool implements AgentTool {
                 try {
                     searchFile(file, normalizedQuery, caseSensitive, maxResults, stats);
                 } catch (IOException e) {
-                    // Ошибка одного файла не должна
-                    // прерывать поиск по всему проекту.
+                    // An unreadable file must not abort the search in the remaining workspace.
                     stats.skippedUnreadableFiles++;
                 }
                 return stats.truncated ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;

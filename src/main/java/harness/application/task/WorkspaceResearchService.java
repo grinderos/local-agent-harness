@@ -198,15 +198,18 @@ public final class WorkspaceResearchService {
                    file(s). Read related files only when a concrete unresolved dependency requires them.
                 5. If the user asks only to run or report a build/test and no source diagnosis is requested, the Maven
                    result itself is sufficient; do not perform extra file reads merely to satisfy a research checklist.
-                6. If the task names exact files, classes, methods, or paths, open those paths directly. Do not list the
-                   parent directory first unless path discovery is genuinely necessary.
+                6. If the task names exact files, classes, methods, or paths, use those paths directly with the relevant
+                   tool (read_file to inspect contents; search_in_files to locate text within a known file). Do not list
+                   the parent directory first unless path discovery is genuinely necessary.
                 7. Use search_files/search_in_files only for a specific unknown path or symbol. Narrow the search path
-                   and query; do not search the whole repository when a focused directory is known.
+                   and query; do not search the whole repository when a focused directory is known. For search_in_files,
+                   path may be one supported text file or a directory: pass the exact file path to search only that file,
+                   and pass the narrowest relevant directory when searching across files.
                 8. Only perform a whole-workspace/project scan when the user explicitly asks for a full scan, audit,
                    inventory, or repository-wide analysis. Then inspect project directories systematically, while
                    excluding generated/build output and metadata such as target/ and .git/ unless requested.
                 9. Do not repeat a check already completed in this research phase unless it is required again after a
-                   relevant change. The execution phase may rerun focused verification after making changes.
+                   relevant change. The execution phase may rerun focused verification after making a relevant change.
                 10. Run Maven only when the user explicitly requests it or when build/test evidence is materially
                     necessary for the task. Maven requires exact RUN_MAVEN approval. Maven plugins and project build code
                     may execute arbitrary project logic and create or modify workspace files (for example target/),
@@ -217,8 +220,8 @@ public final class WorkspaceResearchService {
                 13. Do not invent APIs, classes, paths or project details that were not observed. Report concrete findings,
                     the exact paths actually inspected, and any uncertainty or information that could not be found.
                 14. If the request is informational, or asks for a specific verification operation (such as an approved
-                    Maven/test run) that you actually completed during Research, and no requested work remains, make
-                    the final research response a direct answer to the user, not merely a note for a future phase.
+                    Maven/test run) that you actually completed during Research, and no requested work remains, make the
+                    final research response a direct answer to the user, not merely a note for a future phase.
                 15. Otherwise finish with a concise research summary for the planning phase, including only relevant
                     findings and any Maven result used. Do not claim that the entire workspace was inspected unless
                     it was requested and actually scanned.

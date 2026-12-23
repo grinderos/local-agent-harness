@@ -1,4 +1,3 @@
-
 package harness.tools.files.read;
 
 import harness.workspace.WorkspacePathResolver;
@@ -35,8 +34,18 @@ class SearchInFilesToolTest {
     }
 
     @Test
+    void shouldDescribeSingleFileAndDirectoryPathModesForModel() {
+        String description = tool.definition().function().description();
+        Map<?, ?> properties = (Map<?, ?>) tool.definition().function().parameters().get("properties");
+        Map<?, ?> pathProperty = (Map<?, ?>) properties.get("path");
+
+        assertTrue(description.contains("one supported text file"));
+        assertTrue(description.contains("directory"));
+        assertTrue(((String) pathProperty.get("description")).contains("search only that file"));
+    }
+
+    @Test
     void shouldFindTextCaseInsensitivelyByDefault() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Main.java"),
                 "public class Main {\n" +
@@ -44,10 +53,8 @@ class SearchInFilesToolTest {
                 "}"
         );
 
-        // Act
         String result = search(".", "hello agent");
 
-        // Assert
         assertTrue(result.contains("Found 1 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("Main.java:2:"));
         assertTrue(result.contains("Hello Agent"));
@@ -55,21 +62,18 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldRespectCaseSensitiveOption() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Main.java"),
                 "agent\n" +
                 "Agent\n"
         );
 
-        // Act
         String result = tool.execute(Map.of(
                 "path", ".",
                 "query", "Agent",
                 "case_sensitive", true
         ));
 
-        // Assert
         assertTrue(result.contains("Found 1 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("Main.java:2:"));
         assertFalse(result.contains("Main.java:1:"));
@@ -77,24 +81,20 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldSearchLiteralSubstringInsteadOfRegularExpression() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Example.java"),
                 "value=a.b\n" +
                 "value=axb\n"
         );
 
-        // Act
         String result = search(".", "a.b");
 
-        // Assert
         assertTrue(result.contains("Example.java:1:"));
         assertFalse(result.contains("Example.java:2:"));
     }
 
     @Test
     void shouldReturnOneMatchPerLineEvenWhenQueryOccursSeveralTimes() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Example.java"),
                 "needle needle needle\n" +
@@ -102,10 +102,8 @@ class SearchInFilesToolTest {
                 "needle again\n"
         );
 
-        // Act
         String result = search(".", "needle");
 
-        // Assert
         assertTrue(result.contains("Found 2 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("Example.java:1:"));
         assertTrue(result.contains("Example.java:3:"));
@@ -114,38 +112,43 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldFindMatchesInMultipleFilesAndReturnWorkspaceRelativePaths() throws IOException {
-        // Arrange
         Path sourceDirectory = Files.createDirectories(workspace.resolve("src/main/java"));
-
         Path testDirectory = Files.createDirectories(workspace.resolve("src/test/java"));
 
         Files.writeString(sourceDirectory.resolve("Agent.java"), "class Agent { /* special-marker */ }");
-
         Files.writeString(testDirectory.resolve("AgentTest.java"), "// special-marker");
 
-        // Act
         String result = search(".", "special-marker");
 
-        // Assert
         assertTrue(result.contains("Found 2 matching line(s) in 2 file(s):"));
         assertTrue(result.contains("src/main/java/Agent.java:1:"));
         assertTrue(result.contains("src/test/java/AgentTest.java:1:"));
     }
 
     @Test
+    void shouldSearchOnlyTheSpecifiedFileWhenPathIsAFile() throws IOException {
+        Path sourceDirectory = Files.createDirectories(workspace.resolve("src/main/java/demo"));
+        Path targetFile = sourceDirectory.resolve("JsonTaskRepository.java");
+        Path siblingFile = sourceDirectory.resolve("OtherRepository.java");
+
+        Files.writeString(targetFile, "class JsonTaskRepository { void persist() {} }");
+        Files.writeString(siblingFile, "class OtherRepository { void persist() {} }");
+
+        String result = search("src/main/java/demo/JsonTaskRepository.java", "persist()");
+
+        assertTrue(result.contains("Found 1 matching line(s) in 1 file(s):"));
+        assertTrue(result.contains("src/main/java/demo/JsonTaskRepository.java:1:"));
+        assertFalse(result.contains("OtherRepository.java"));
+        assertTrue(result.contains("persist()"));
+    }
+
+    @Test
     void shouldLimitLengthOfContextSnippet() throws IOException {
-        // Arrange
         String line = "x".repeat(100) + "needle" + "y".repeat(100);
+        Files.writeString(workspace.resolve("Example.java"), line);
 
-        Files.writeString(
-                workspace.resolve("Example.java"),
-                line
-        );
-
-        // Act
         String result = search(".", "needle");
 
-        // Assert
         assertTrue(result.contains("..."));
         assertTrue(result.contains("needle"));
         assertTrue(result.contains("Example.java:1:"));
@@ -153,23 +156,16 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldSkipIgnoredDirectories() throws IOException {
-        // Arrange
         Path targetDirectory = Files.createDirectories(workspace.resolve("target"));
-
         Path gitDirectory = Files.createDirectories(workspace.resolve(".git"));
-
         Path sourceDirectory = Files.createDirectories(workspace.resolve("src"));
 
         Files.writeString(targetDirectory.resolve("Generated.java"), "search-marker");
-
         Files.writeString(gitDirectory.resolve("History.java"), "search-marker");
-
         Files.writeString(sourceDirectory.resolve("Source.java"), "search-marker");
 
-        // Act
         String result = search(".", "search-marker");
 
-        // Assert
         assertTrue(result.contains("Found 1 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("src/Source.java:1:"));
         assertFalse(result.contains("target/Generated.java"));
@@ -177,42 +173,54 @@ class SearchInFilesToolTest {
     }
 
     @Test
-    void shouldSkipFilesWithUnsupportedExtensions() throws IOException {
-        // Arrange
+    void shouldSkipFilesWithUnsupportedExtensionsDuringDirectorySearch() throws IOException {
         Files.writeString(workspace.resolve("payload.bin"), "search-marker");
 
-        // Act
         String result = search(".", "search-marker");
 
-        // Assert
         assertTrue(result.contains("No matches found."));
         assertTrue(result.contains("Files scanned: 0"));
     }
 
     @Test
-    void shouldSkipFilesLargerThanOneMegabyte() throws IOException {
-        // Arrange
-        Path largeFile = workspace.resolve("large.txt");
+    void shouldRejectUnsupportedFileWhenItIsPassedDirectly() throws IOException {
+        Path binaryFile = workspace.resolve("payload.bin");
+        Files.writeString(binaryFile, "search-marker");
 
-        Files.write(
-                largeFile,
-                new byte[MAX_FILE_SIZE_BYTES + 1]
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> search("payload.bin", "search-marker")
         );
 
+        assertTrue(exception.getMessage().contains("Unsupported text file type"));
+    }
+
+    @Test
+    void shouldSkipFilesLargerThanOneMegabyteDuringDirectorySearch() throws IOException {
+        Path largeFile = workspace.resolve("large.txt");
+        Files.write(largeFile, new byte[MAX_FILE_SIZE_BYTES + 1]);
         Files.writeString(workspace.resolve("small.txt"), "search-marker");
 
-        // Act
         String result = search(".", "search-marker");
 
-        // Assert
         assertTrue(result.contains("small.txt:1:"));
         assertTrue(result.contains("skipped large files: 1"));
     }
 
     @Test
-    void shouldTruncateResultsWhenMoreMatchingLinesExist()
-            throws IOException {
-        // Arrange
+    void shouldSkipASingleFileLargerThanOneMegabyte() throws IOException {
+        Path largeFile = workspace.resolve("large.txt");
+        Files.write(largeFile, new byte[MAX_FILE_SIZE_BYTES + 1]);
+
+        String result = search("large.txt", "search-marker");
+
+        assertTrue(result.contains("No matches found."));
+        assertTrue(result.contains("Files scanned: 0"));
+        assertTrue(result.contains("skipped large files: 1"));
+    }
+
+    @Test
+    void shouldTruncateResultsWhenMoreMatchingLinesExist() throws IOException {
         Files.writeString(
                 workspace.resolve("Example.java"),
                 "needle one\n" +
@@ -220,14 +228,30 @@ class SearchInFilesToolTest {
                 "needle three\n"
         );
 
-        // Act
         String result = tool.execute(Map.of(
                 "path", ".",
                 "query", "needle",
                 "max_results", 2
         ));
 
-        // Assert
+        assertTrue(result.contains("Found 2 matching line(s) in 1 file(s):"));
+        assertTrue(result.contains("Example.java:1:"));
+        assertTrue(result.contains("Example.java:2:"));
+        assertFalse(result.contains("Example.java:3:"));
+        assertTrue(result.contains("Search truncated: more than 2 matching lines found."));
+    }
+
+    @Test
+    void shouldTruncateResultsWhenMoreMatchingLinesExistInSingleFileMode() throws IOException {
+        Path targetFile = workspace.resolve("Example.java");
+        Files.writeString(targetFile, "needle one\nneedle two\nneedle three\n");
+
+        String result = tool.execute(Map.of(
+                "path", "Example.java",
+                "query", "needle",
+                "max_results", 2
+        ));
+
         assertTrue(result.contains("Found 2 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("Example.java:1:"));
         assertTrue(result.contains("Example.java:2:"));
@@ -237,7 +261,6 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldNotTruncateWhenTotalMatchesEqualLimit() throws IOException {
-        // Arrange
         Files.writeString(
                 workspace.resolve("Example.java"),
                 "needle one\n" +
@@ -245,14 +268,12 @@ class SearchInFilesToolTest {
                 "nothing here\n"
         );
 
-        // Act
         String result = tool.execute(Map.of(
                 "path", ".",
                 "query", "needle",
                 "max_results", 2
         ));
 
-        // Assert
         assertTrue(result.contains("Found 2 matching line(s) in 1 file(s):"));
         assertTrue(result.contains("Search completed."));
         assertFalse(result.contains("Search truncated"));
@@ -260,13 +281,10 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldReturnStatisticsWhenNoMatchesFound() throws IOException {
-        // Arrange
         Files.writeString(workspace.resolve("Main.java"), "public class Main {}");
 
-        // Act
         String result = search(".", "missing-marker");
 
-        // Assert
         assertTrue(result.contains("No matches found."));
         assertTrue(result.contains("Files scanned: 1"));
         assertTrue(result.contains("skipped large files: 0"));
@@ -274,42 +292,37 @@ class SearchInFilesToolTest {
     }
 
     @Test
-    void shouldContinueSearchWhenFileContainsInvalidUtf8()
-            throws IOException {
-        // Arrange
+    void shouldContinueDirectorySearchWhenFileContainsInvalidUtf8() throws IOException {
         Files.write(
                 workspace.resolve("broken.txt"),
                 new byte[]{(byte) 0xC3, (byte) 0x28}
         );
-
         Files.writeString(workspace.resolve("valid.txt"), "search-marker");
 
-        // Act
         String result = search(".", "search-marker");
 
-        // Assert
         assertTrue(result.contains("valid.txt:1:"));
         assertTrue(result.contains("skipped unreadable files: 1"));
     }
 
     @Test
-    void shouldRejectFileInsteadOfDirectory() throws IOException {
-        // Arrange
-        Files.writeString(workspace.resolve("file.txt"), "search-marker");
-
-        // Act & Assert
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> search("file.txt", "search-marker")
+    void shouldReportSingleFileAsUnreadableWhenItContainsInvalidUtf8() throws IOException {
+        Files.write(
+                workspace.resolve("broken.txt"),
+                new byte[]{(byte) 0xC3, (byte) 0x28}
         );
+
+        String result = search("broken.txt", "search-marker");
+
+        assertTrue(result.contains("No matches found."));
+        assertTrue(result.contains("Files scanned: 1"));
+        assertTrue(result.contains("skipped unreadable files: 1"));
     }
 
     @Test
     void shouldRejectDirectoryOutsideWorkspace() throws IOException {
-        // Arrange
         Path outsideDirectory = Files.createDirectory(tempDir.resolve("outside"));
 
-        // Act & Assert
         assertThrows(
                 SecurityException.class,
                 () -> search(outsideDirectory.toString(), "needle")
@@ -317,8 +330,18 @@ class SearchInFilesToolTest {
     }
 
     @Test
-    void shouldRejectNonExistingDirectory() {
-        // Act & Assert
+    void shouldRejectFileOutsideWorkspace() throws IOException {
+        Path outsideFile = tempDir.resolve("outside.txt");
+        Files.writeString(outsideFile, "needle");
+
+        assertThrows(
+                SecurityException.class,
+                () -> search(outsideFile.toString(), "needle")
+        );
+    }
+
+    @Test
+    void shouldRejectNonExistingPath() {
         assertThrows(
                 UncheckedIOException.class,
                 () -> search("missing", "needle")
@@ -327,31 +350,22 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldRejectMissingOrBlankRequiredArguments() {
-        // Missing path
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of("query", "needle"))
         );
-
-        // Missing query
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of("path", "."))
         );
-
-        // Blank path
         assertThrows(
                 IllegalArgumentException.class,
                 () -> search(" ", "needle")
         );
-
-        // Blank query
         assertThrows(
                 IllegalArgumentException.class,
                 () -> search(".", " ")
         );
-
-        // Null arguments
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(null)
@@ -360,10 +374,8 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldRejectInvalidMaxResults() {
-        // Arrange
         List<Object> invalidValues = List.of(0, 101, 1.5, "2");
 
-        // Act & Assert
         for (Object value : invalidValues) {
             assertThrows(
                     IllegalArgumentException.class,
@@ -379,7 +391,6 @@ class SearchInFilesToolTest {
 
     @Test
     void shouldRejectNonBooleanCaseSensitiveArgument() {
-        // Act & Assert
         assertThrows(
                 IllegalArgumentException.class,
                 () -> tool.execute(Map.of(
