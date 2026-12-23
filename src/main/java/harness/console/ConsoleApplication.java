@@ -36,6 +36,7 @@ public final class ConsoleApplication {
               /sessions                     List known sessions
               /use <session-id>              Switch active session
               /delete <session-id>           Delete a session and its task history
+              /delete all                   Delete all other sessions; keep the active session
               /repo                         Show the active workspace
               /repo <directory>              Change the active workspace
               /model                        Show active model settings
@@ -53,6 +54,8 @@ public final class ConsoleApplication {
 
             Deleting a session permanently removes its messages, plan and associated task reports.
             The console asks for the exact confirmation token DELETE before removal.
+            /delete all removes every other session and task report, including orphaned task records, but
+            keeps the active session and its complete history. It requires the exact token DELETE ALL.
             """;
 
     private final ConsoleInput input;
@@ -271,10 +274,15 @@ public final class ConsoleApplication {
 
     private void deleteSession(String arguments) {
         if (arguments.isBlank()) {
-            throw new IllegalArgumentException("Usage: /delete <session-id>");
+            throw new IllegalArgumentException("Usage: /delete <session-id|all>");
         }
         if (sessionDeletionService == null) {
             throw new IllegalStateException("Session deletion is not configured in this frontend instance");
+        }
+
+        if ("all".equalsIgnoreCase(arguments)) {
+            deleteAllSessionsExceptActive();
+            return;
         }
 
         UUID sessionId = parseSessionId(arguments, "/delete");
@@ -300,6 +308,43 @@ public final class ConsoleApplication {
         if (deletingActiveSession) {
             activateReplacementSession(sessionToDelete);
         }
+    }
+
+    private void deleteAllSessionsExceptActive() {
+        SessionDeletionService.BulkDeletionPreview preview =
+                sessionDeletionService.previewDeleteAllExcept(activeSessionId);
+        if (preview.sessionCount() == 0 && preview.taskCount() == 0) {
+            output.println("Nothing to delete; the active session and its history are already the only records.");
+            return;
+        }
+
+        output.printf("Permanently delete %d other session(s) and %d task report(s)?%n",
+                preview.sessionCount(), preview.taskCount());
+        if (preview.orphanedTaskCount() > 0) {
+            output.printf("This includes %d orphaned task record(s) with no existing session.%n",
+                    preview.orphanedTaskCount());
+        }
+        output.printf("The active session %s and its complete history will be kept.%n", activeSessionId);
+        output.println("Type DELETE ALL on a separate line to confirm; any other input cancels.");
+        output.flush();
+
+        String confirmation = readLine().orElse("").trim();
+        if (!"DELETE ALL".equals(confirmation)) {
+            output.println("Bulk session deletion cancelled.");
+            return;
+        }
+
+        List<UUID> deletedSessionIds = sessionService.getSessions().stream()
+                .map(ChatSession::id)
+                .filter(id -> !id.equals(activeSessionId))
+                .toList();
+        SessionDeletionService.BulkDeletionResult result =
+                sessionDeletionService.deleteAllExcept(activeSessionId);
+        deletedSessionIds.forEach(messageService::clearQueuedPlanCommand);
+
+        output.printf("Deleted %d session(s) and %d task record(s) (%d orphaned).%n",
+                result.deletedSessionCount(), result.deletedTaskCount(), result.deletedOrphanedTaskCount());
+        output.println("Active session kept: " + activeSessionId);
     }
 
     private void activateReplacementSession(ChatSession deletedSession) {

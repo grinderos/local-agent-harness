@@ -6,10 +6,12 @@ import harness.application.approval.ApprovalHandler;
 import harness.application.chat.ChatService;
 import harness.application.message.ApplicationMessageService;
 import harness.application.session.ChatSession;
+import harness.application.session.SessionDeletionService;
 import harness.application.session.SessionService;
 import harness.application.task.AgentTaskServiceFactory;
 import harness.application.task.PlanTaskService;
 import harness.application.task.TaskManager;
+import harness.application.task.TaskSnapshot;
 import harness.application.task.WorkspaceResearchService;
 import harness.config.AppConfig;
 import harness.config.ModelProvider;
@@ -51,6 +53,8 @@ class ConsoleApplicationTest {
     @TempDir
     Path temporaryDirectory;
 
+    private InMemorySessionRepository sessionRepository;
+    private InMemoryTaskRepository taskRepository;
     private SessionService sessionService;
     private FakeChatClient chatClient;
     private final Map<ModelSettings, FakeChatClient> clientsBySettings = new HashMap<>();
@@ -59,7 +63,9 @@ class ConsoleApplicationTest {
     @BeforeEach
     void setUp() {
         AppConfig config = AppConfig.fromEnvironment(Map.of(), temporaryDirectory);
-        sessionService = new SessionService(new InMemorySessionRepository(), config);
+        sessionRepository = new InMemorySessionRepository();
+        taskRepository = new InMemoryTaskRepository();
+        sessionService = new SessionService(sessionRepository, config);
         chatClient = new FakeChatClient();
         clientsBySettings.clear();
         output = new ByteArrayOutputStream();
@@ -239,6 +245,47 @@ class ConsoleApplicationTest {
         assertTrue(outputText().contains("Console still accepts input"));
     }
 
+    @Test
+    void shouldDeleteAllOtherSessionsAndKeepActiveSessionAndTaskHistory() {
+        ChatSession oldSession = sessionService.createSession(RunMode.AGENT);
+        ChatSession activeSession = sessionService.createSession(RunMode.AGENT);
+        sessionService.markActive(activeSession.id());
+        TaskSnapshot oldTask = TaskSnapshot.create(oldSession.id(), RunMode.AGENT, "Old task");
+        TaskSnapshot activeTask = TaskSnapshot.create(activeSession.id(), RunMode.AGENT, "Keep this task");
+        UUID missingSessionId = UUID.randomUUID();
+        TaskSnapshot orphanTask = TaskSnapshot.create(missingSessionId, RunMode.AGENT, "Orphan task");
+        taskRepository.save(oldTask);
+        taskRepository.save(activeTask);
+        taskRepository.save(orphanTask);
+
+        runConsole("/delete all\nDELETE ALL\n/exit\n");
+
+        assertEquals(1, sessionService.getSessions().size());
+        assertEquals(activeSession.id(), sessionService.getSessions().getFirst().id());
+        assertEquals(1, taskRepository.findBySessionId(activeSession.id()).size());
+        assertTrue(taskRepository.findById(oldTask.id()).isEmpty());
+        assertTrue(taskRepository.findById(orphanTask.id()).isEmpty());
+        assertTrue(outputText().contains("Active session kept: " + activeSession.id()));
+        assertTrue(outputText().contains("(1 orphaned)."));
+    }
+
+    @Test
+    void shouldCancelDeleteAllWhenConfirmationDoesNotMatch() {
+        ChatSession oldSession = sessionService.createSession(RunMode.PLAN);
+        ChatSession activeSession = sessionService.createSession(RunMode.CHAT);
+        sessionService.markActive(activeSession.id());
+        TaskSnapshot oldTask = TaskSnapshot.create(oldSession.id(), RunMode.PLAN, "Old task");
+        taskRepository.save(oldTask);
+
+        runConsole("/delete all\nDELETE\n/exit\n");
+
+        assertEquals(2, sessionService.getSessions().size());
+        assertTrue(sessionService.getSessions().stream().anyMatch(session -> session.id().equals(oldSession.id())));
+        assertTrue(sessionService.getSessions().stream().anyMatch(session -> session.id().equals(activeSession.id())));
+        assertEquals(oldTask, taskRepository.findById(oldTask.id()).orElseThrow());
+        assertTrue(outputText().contains("Bulk session deletion cancelled."));
+    }
+
     private void runConsole(String input) {
         Scanner scanner = new Scanner(input);
         PrintStream printStream = new PrintStream(output, true, StandardCharsets.UTF_8);
@@ -256,13 +303,16 @@ class ConsoleApplicationTest {
                 provider, registryFactory, 5
         );
         TaskManager taskManager = new TaskManager(
-                planTaskService, agentFactory, approvalHandler, new InMemoryTaskRepository()
+                planTaskService, agentFactory, approvalHandler, taskRepository
         );
         ApplicationMessageService messageService = new ApplicationMessageService(
                 sessionService, chatService, taskManager
         );
+        SessionDeletionService deletionService = new SessionDeletionService(
+                sessionRepository, taskRepository, taskManager::isTaskRunning
+        );
         ConsoleApplication application = new ConsoleApplication(
-                scanner, printStream, sessionService, messageService
+                ConsoleInput.shared(scanner), printStream, sessionService, messageService, deletionService
         );
         application.run();
     }
