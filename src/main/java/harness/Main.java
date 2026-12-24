@@ -17,6 +17,7 @@ import harness.application.task.TaskManager;
 import harness.application.task.TaskRecoveryService;
 import harness.application.task.TaskRepository;
 import harness.application.task.WorkspaceResearchService;
+import harness.calibration.ContextCalibrationCommand;
 import harness.config.AppConfig;
 import harness.console.ConsoleApplication;
 import harness.console.ConsoleInput;
@@ -28,6 +29,7 @@ import harness.persistence.task.JsonTaskRepository;
 import harness.tools.WorkspaceToolRegistryFactory;
 
 import java.time.Duration;
+import java.util.Objects;
 
 /** Application bootstrap. Interactive behavior remains in the Console Frontend. */
 public final class Main {
@@ -38,7 +40,36 @@ public final class Main {
     private Main() {
     }
 
+    /** Kept as a no-argument entry point for the Java 25 launcher and existing direct callers. */
     static void main() {
+        main(new String[0]);
+    }
+
+    /**
+     * Supports standalone maintenance modes before normal application initialization.
+     * The calibration branch never creates repositories, runs task recovery, or starts the REPL.
+     */
+    public static void main(String[] args) {
+        Objects.requireNonNull(args, "Application arguments must not be null");
+        if (args.length == 1 && ContextCalibrationCommand.FLAG.equals(args[0])) {
+            try {
+                new ContextCalibrationCommand().run();
+                return;
+            } catch (Exception exception) {
+                if (exception instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("Context calibration failed: " + exception.getMessage(), exception);
+            }
+        }
+        if (args.length > 0) {
+            throw new IllegalArgumentException("Unknown application arguments. Supported standalone flag: "
+                    + ContextCalibrationCommand.FLAG);
+        }
+        runInteractiveApplication();
+    }
+
+    private static void runInteractiveApplication() {
         AppConfig appConfig = AppConfig.load();
         ContextManager contextManager = new ContextManager(appConfig.maxRequestContextChars(), appConfig.maxToolResultChars());
         TaskBudgetSettings taskBudgetSettings = new TaskBudgetSettings(

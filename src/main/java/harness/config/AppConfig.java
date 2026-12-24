@@ -1,13 +1,14 @@
 package harness.config;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Application defaults loaded from environment variables. Secrets are not stored in this object.
+ * Application defaults loaded from the user configuration file and environment variables.
+ * Environment variables take precedence over values in config.json. Secrets are not stored here.
  */
 public record AppConfig(
         ModelSettings defaultModelSettings,
@@ -115,14 +116,53 @@ public record AppConfig(
         }
     }
 
-    /** Loads configuration from process environment variables. */
+    /** Loads the default config file and then applies environment-variable overrides. */
     public static AppConfig load() {
-        return fromEnvironment(System.getenv(), Path.of(System.getProperty("user.dir")));
+        return load(System.getenv(), Path.of(System.getProperty("user.dir")));
     }
 
     /**
-     * Separated from load() to make configuration parsing deterministic and testable.
-     * Supported variables include provider, workspace, data directory, context limits and task budgets.
+     * Separated from load() to make configuration loading deterministic and testable.
+     * Missing config.json is normal; malformed or unsupported files fail explicitly.
+     */
+    public static AppConfig load(Map<String, String> environment, Path workingDirectory) {
+        Objects.requireNonNull(environment, "Environment must not be null");
+        Objects.requireNonNull(workingDirectory, "Working directory must not be null");
+
+        AppConfig environmentConfig = fromEnvironment(environment, workingDirectory);
+        Path configPath = HarnessConfiguration.resolvePath(environment, workingDirectory,
+                environmentConfig.dataDirectory());
+
+        final HarnessConfiguration fileConfig;
+        try {
+            fileConfig = HarnessConfiguration.load(configPath);
+        } catch (IOException | IllegalArgumentException exception) {
+            throw new IllegalStateException("Cannot load Harness configuration from " + configPath, exception);
+        }
+
+        int maxRequestContextChars = hasValue(environment, "HARNESS_MAX_REQUEST_CONTEXT_CHARS")
+                ? environmentConfig.maxRequestContextChars()
+                : fileConfig.context().maxRequestContextChars();
+        int maxToolResultChars = hasValue(environment, "HARNESS_MAX_TOOL_RESULT_CHARS")
+                ? environmentConfig.maxToolResultChars()
+                : fileConfig.context().maxToolResultChars();
+
+        return new AppConfig(
+                environmentConfig.defaultModelSettings(),
+                environmentConfig.defaultWorkspace(),
+                environmentConfig.maxAgentIterations(),
+                maxRequestContextChars,
+                maxToolResultChars,
+                environmentConfig.maxTaskDurationSeconds(),
+                environmentConfig.maxTaskToolCalls(),
+                environmentConfig.maxIdenticalToolCalls(),
+                environmentConfig.dataDirectory()
+        );
+    }
+
+    /**
+     * Loads only environment variables. Kept for unit tests and callers that explicitly want
+     * deterministic environment-only configuration without reading config.json.
      */
     public static AppConfig fromEnvironment(Map<String, String> environment, Path workingDirectory) {
         Objects.requireNonNull(environment, "Environment must not be null");
@@ -146,12 +186,12 @@ public record AppConfig(
             apiKeyEnvironmentVariable = apiKeyEnvironmentVariable.trim();
         }
 
-        Duration connectTimeout = Duration.ofSeconds(parsePositiveInt(
+        java.time.Duration connectTimeout = java.time.Duration.ofSeconds(parsePositiveInt(
                 environment,
                 "HARNESS_CONNECT_TIMEOUT_SECONDS",
                 Math.toIntExact(providerDefaults.connectTimeout().toSeconds())
         ));
-        Duration requestTimeout = Duration.ofSeconds(parsePositiveInt(
+        java.time.Duration requestTimeout = java.time.Duration.ofSeconds(parsePositiveInt(
                 environment,
                 "HARNESS_REQUEST_TIMEOUT_SECONDS",
                 Math.toIntExact(providerDefaults.requestTimeout().toSeconds())
@@ -208,6 +248,11 @@ public record AppConfig(
         String userHome = System.getProperty("user.home");
         Path baseDirectory = userHome == null || userHome.isBlank() ? Path.of(".") : Path.of(userHome);
         return baseDirectory.resolve(".local-agent-harness");
+    }
+
+    private static boolean hasValue(Map<String, String> environment, String name) {
+        String value = environment.get(name);
+        return value != null && !value.isBlank();
     }
 
     private static String valueOrDefault(Map<String, String> environment, String name, String defaultValue) {

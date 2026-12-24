@@ -49,32 +49,33 @@ public record ContextManager(int maxRequestContextChars, int maxToolResultChars)
             throw new IllegalArgumentException("Context validation phase must not be empty");
         }
 
-        int actualChars = serializedSize(request);
+        int actualChars = serializedSizeInChars(request);
         if (actualChars > maxRequestContextChars) {
             throw new ContextLimitExceededException(phase, actualChars, maxRequestContextChars);
         }
     }
 
     /**
-     * Limits one tool result while retaining its beginning and ending for useful diagnostics.
+     * Returns the exact UTF-16 character count used by the current request guard.
+     * Also used by the offline calibration mode so its measurements match runtime validation.
      */
-    public String limitToolResult(String result) {
-        return truncate(result, maxToolResultChars, TOOL_TRUNCATION_MARKER);
-    }
-
-    /**
-     * Limits diagnostic arguments before they are retained in transient execution events.
-     */
-    public String limitDiagnosticText(String value) {
-        return truncate(value, maxToolResultChars, TRACE_TRUNCATION_MARKER);
-    }
-
-    private int serializedSize(ChatRequest request) throws IOException {
+    public static int serializedSizeInChars(ChatRequest request) throws IOException {
+        Objects.requireNonNull(request, "Chat request must not be null");
         try {
             return OBJECT_MAPPER.writeValueAsString(request).length();
         } catch (JsonProcessingException exception) {
             throw new IOException("Cannot estimate serialized request context size", exception);
         }
+    }
+
+    /** Limits one tool result while retaining its beginning and ending for useful diagnostics. */
+    public String limitToolResult(String result) {
+        return truncate(result, maxToolResultChars, TOOL_TRUNCATION_MARKER);
+    }
+
+    /** Limits diagnostic arguments before they are retained in transient execution events. */
+    public String limitDiagnosticText(String value) {
+        return truncate(value, maxToolResultChars, TRACE_TRUNCATION_MARKER);
     }
 
     private String truncate(String value, int maximumChars, String markerTemplate) {
@@ -85,7 +86,6 @@ public record ContextManager(int maxRequestContextChars, int maxToolResultChars)
         String marker = markerTemplate.formatted(value.length(), maximumChars);
         int contentChars = maximumChars - marker.length();
         if (contentChars <= 0) {
-            // Configured limits are validated as positive; retain a bounded marker for unusually small limits.
             return marker.substring(0, maximumChars);
         }
 
