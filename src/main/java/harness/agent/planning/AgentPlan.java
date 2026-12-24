@@ -16,6 +16,7 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
 
     public static final int MAX_STEPS = 8;
     public static final int MAX_ALLOWED_FILES = 32;
+    public static final int MAX_STEP_DESCRIPTION_LENGTH = 2000;
     private static final int MAX_PATH_LENGTH = 512;
 
     /** Compatibility constructor. A plan without an explicit file scope authorizes no writes. */
@@ -120,8 +121,9 @@ public record AgentPlan(List<Step> steps, List<String> allowedFileChanges) {
                 throw new IllegalArgumentException("Plan step description must not be empty");
             }
             description = description.trim();
-            if (description.length() > 2000) {
-                throw new IllegalArgumentException("Plan step description must not exceed 500 characters");
+            if (description.length() > MAX_STEP_DESCRIPTION_LENGTH) {
+                throw new IllegalArgumentException(
+                        "Plan step description must not exceed " + MAX_STEP_DESCRIPTION_LENGTH + " characters");
             }
         }
     }

@@ -14,7 +14,7 @@ class AppConfigTaskBudgetTest {
     void shouldUseTaskBudgetDefaultsAndReadEnvironmentOverrides() {
         AppConfig defaults = AppConfig.fromEnvironment(Map.of(), Path.of("workspace"));
         assertEquals(1_800, defaults.maxTaskDurationSeconds());
-        assertEquals(100, defaults.maxTaskToolCalls());
+        assertEquals(500, defaults.maxTaskToolCalls());
         assertEquals(2, defaults.maxIdenticalToolCalls());
 
         AppConfig configured = AppConfig.fromEnvironment(Map.of(
