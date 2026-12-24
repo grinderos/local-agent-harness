@@ -3,6 +3,7 @@ package harness.persistence.task;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import harness.agent.planning.AgentPlan;
 import harness.application.task.TaskExecutionReport;
 import harness.application.task.TaskSnapshot;
@@ -16,12 +17,14 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static harness.application.task.TaskExecutionReport.CompletionReason;
 import static harness.application.task.TaskExecutionReport.Phase;
 import static harness.application.task.TaskExecutionReport.ValidationStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -158,6 +161,143 @@ class JsonTaskRepositoryTest {
         assertTrue(repository.findById(task.id()).isEmpty(),
                 "A failed disk write must not leave the repository's in-memory state ahead of disk");
         assertFalse(Files.exists(blockingFile.resolve("tasks.json")));
+    }
+
+    @Test
+    void shouldRejectEmptyOrWhitespaceOnlyStorageFile() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+
+        Files.writeString(storageFile, "");
+        assertThrows(TaskPersistenceException.class, () -> new JsonTaskRepository(storageFile));
+
+        Files.writeString(storageFile, "  \n ");
+        assertThrows(TaskPersistenceException.class, () -> new JsonTaskRepository(storageFile));
+
+        assertTrue(Files.exists(storageFile), "A rejected storage file must not be deleted");
+    }
+
+    @Test
+    void shouldRejectNullRootAndWrongRootType() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+
+        for (String content : List.of("null", "[1,2,3]", "42", "\"text\"")) {
+            Files.writeString(storageFile, content);
+
+            TaskPersistenceException exception = assertThrows(
+                    TaskPersistenceException.class,
+                    () -> new JsonTaskRepository(storageFile),
+                    "Content must not load silently as an empty store: " + content);
+            assertTrue(exception.getMessage().contains(storageFile.toString()),
+                    "Diagnostic message must name the storage file: " + exception.getMessage());
+        }
+    }
+
+    @Test
+    void shouldRejectMissingOrNullTasksArray() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+
+        Files.writeString(storageFile, "{\"schemaVersion\":2}");
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class,
+                () -> new JsonTaskRepository(storageFile));
+        assertTrue(exception.getMessage().contains("does not contain a tasks array"));
+
+        Files.writeString(storageFile, "{\"schemaVersion\":2,\"tasks\":null}");
+        assertThrows(TaskPersistenceException.class, () -> new JsonTaskRepository(storageFile));
+    }
+
+    @Test
+    void shouldRejectNullTaskElement() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        Files.writeString(storageFile, "{\"schemaVersion\":2,\"tasks\":[null]}");
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class,
+                () -> new JsonTaskRepository(storageFile));
+
+        assertTrue(exception.getMessage().contains("contains a null task"));
+    }
+
+    @Test
+    void shouldRejectMissingOrZeroSchemaVersion() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+
+        Files.writeString(storageFile, "{\"tasks\":[]}");
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class,
+                () -> new JsonTaskRepository(storageFile));
+        assertTrue(exception.getMessage().contains("Unsupported task storage schema version"));
+
+        Files.writeString(storageFile, "{\"schemaVersion\":0,\"tasks\":[]}");
+        assertThrows(TaskPersistenceException.class, () -> new JsonTaskRepository(storageFile));
+    }
+
+    @Test
+    void shouldRejectInvalidTaskFieldsWithOriginalCause() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        JsonTaskRepository writer = new JsonTaskRepository(storageFile);
+        writer.save(completedTask(UUID.randomUUID(), "Audit task"));
+
+        ObjectMapper mapper = new ObjectMapper();
+        String original = Files.readString(storageFile);
+
+        assertFieldRejected(mapper, storageFile, original, root -> firstTask(root).put("id", "not-a-uuid"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstTask(root).put("mode", "NOT_A_MODE"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstTask(root).put("state", "NOT_A_STATE"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstTask(root).put("createdAt", "yesterday"));
+        assertFieldRejected(mapper, storageFile, original, root ->
+                ((ObjectNode) firstTask(root).get("executionReport")).put("completionReason", "NOT_A_REASON"));
+        assertFieldRejected(mapper, storageFile, original, root -> {
+            ObjectNode report = (ObjectNode) firstTask(root).get("executionReport");
+            ObjectNode execution = (ObjectNode) ((ArrayNode) report.get("toolExecutions")).get(0);
+            execution.put("startedAt", "yesterday");
+        });
+    }
+
+    @Test
+    void shouldRejectDirectoryAsStorageFile() throws Exception {
+        Path directory = Files.createDirectory(temporaryDirectory.resolve("tasks.json"));
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class,
+                () -> new JsonTaskRepository(directory));
+
+        assertTrue(exception.getMessage().contains("not a regular file"));
+        assertTrue(exception.getMessage().contains(directory.toString()));
+    }
+
+    @Test
+    void shouldPreserveStorageFileContentWhenLoadingFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        String unsupportedDocument = "{\"schemaVersion\":999,\"tasks\":[]}";
+        Files.writeString(storageFile, unsupportedDocument);
+
+        assertThrows(TaskPersistenceException.class, () -> new JsonTaskRepository(storageFile));
+
+        assertEquals(unsupportedDocument, Files.readString(storageFile),
+                "A rejected storage document must not be overwritten or deleted");
+    }
+
+    private void assertFieldRejected(
+            ObjectMapper mapper,
+            Path storageFile,
+            String originalContent,
+            Consumer<ObjectNode> mutation) throws Exception {
+        ObjectNode root = (ObjectNode) mapper.readTree(originalContent);
+        mutation.accept(root);
+        Files.writeString(storageFile, mapper.writeValueAsString(root));
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class,
+                () -> new JsonTaskRepository(storageFile));
+
+        assertTrue(exception.getMessage().contains(storageFile.toString()),
+                "Diagnostic message must name the storage file: " + exception.getMessage());
+        assertNotNull(exception.getCause(), "Original field-conversion cause must be preserved");
+    }
+
+    private static ObjectNode firstTask(JsonNode root) {
+        return (ObjectNode) root.get("tasks").get(0);
     }
 
     private static TaskSnapshot completedTask(UUID sessionId, String request) {

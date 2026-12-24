@@ -3,6 +3,7 @@ package harness.persistence.session;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import harness.agent.planning.AgentPlan;
 import harness.application.session.ChatSession;
 import harness.application.session.SessionPlanState;
@@ -22,9 +23,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -188,5 +191,185 @@ class JsonSessionRepositoryTest {
         Files.writeString(storageFile, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root));
 
         assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+    }
+
+    @Test
+    void shouldRejectEmptyOrWhitespaceOnlyStorageFile() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+
+        Files.writeString(storageFile, "");
+        assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+
+        Files.writeString(storageFile, "   \n\t ");
+        assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+
+        assertTrue(Files.exists(storageFile), "A rejected storage file must not be deleted");
+    }
+
+    @Test
+    void shouldRejectNullRootAndWrongRootType() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+
+        for (String content : List.of("null", "[1,2,3]", "42", "\"text\"")) {
+            Files.writeString(storageFile, content);
+
+            SessionPersistenceException exception = assertThrows(
+                    SessionPersistenceException.class,
+                    () -> new JsonSessionRepository(storageFile),
+                    "Content must not load silently as an empty store: " + content);
+            assertTrue(exception.getMessage().contains(storageFile.toString()),
+                    "Diagnostic message must name the storage file: " + exception.getMessage());
+        }
+    }
+
+    @Test
+    void shouldRejectMissingOrNullSessionsArray() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+
+        Files.writeString(storageFile, "{\"schemaVersion\":1}");
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> new JsonSessionRepository(storageFile));
+        assertTrue(exception.getMessage().contains("does not contain a sessions array"));
+
+        Files.writeString(storageFile, "{\"schemaVersion\":1,\"sessions\":null}");
+        assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+    }
+
+    @Test
+    void shouldRejectNullSessionElement() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        Files.writeString(storageFile, "{\"schemaVersion\":1,\"sessions\":[null]}");
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> new JsonSessionRepository(storageFile));
+
+        assertTrue(exception.getMessage().contains("contains a null session"));
+    }
+
+    @Test
+    void shouldRejectMissingOrZeroSchemaVersion() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+
+        Files.writeString(storageFile, "{\"sessions\":[]}");
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> new JsonSessionRepository(storageFile));
+        assertTrue(exception.getMessage().contains("Unsupported session storage schema version"));
+
+        Files.writeString(storageFile, "{\"schemaVersion\":0,\"sessions\":[]}");
+        assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+    }
+
+    @Test
+    void shouldRejectInvalidSessionFieldsWithOriginalCause() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        JsonSessionRepository writer = new JsonSessionRepository(storageFile);
+        writer.save(sessionWithApprovedPlan());
+
+        ObjectMapper mapper = new ObjectMapper();
+        String original = Files.readString(storageFile);
+
+        assertFieldRejected(mapper, storageFile, original, root -> firstSession(root).put("id", "not-a-uuid"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstSession(root).put("mode", "NOT_A_MODE"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstSession(root).put("workspace", "bad\u0000path"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstSession(root).put("createdAt", "yesterday"));
+        assertFieldRejected(mapper, storageFile, original, root -> firstSession(root).put("updatedAt", "yesterday"));
+        assertFieldRejected(mapper, storageFile, original, root ->
+                nested(firstSession(root), "modelSettings").put("connectTimeout", "soon"));
+        assertFieldRejected(mapper, storageFile, original, root ->
+                nested(firstSession(root), "modelSettings").put("endpoint", "not a valid endpoint"));
+        assertFieldRejected(mapper, storageFile, original, root ->
+                nested(firstSession(root), "planState").put("status", "NOT_A_STATUS"));
+    }
+
+    @Test
+    void shouldRejectDirectoryAsStorageFile() throws Exception {
+        Path directory = Files.createDirectory(temporaryDirectory.resolve("sessions.json"));
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> new JsonSessionRepository(directory));
+
+        assertTrue(exception.getMessage().contains("not a regular file"));
+        assertTrue(exception.getMessage().contains(directory.toString()));
+    }
+
+    @Test
+    void shouldPreserveStorageFileContentWhenLoadingFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        String unsupportedDocument = "{\"schemaVersion\":999,\"sessions\":[]}";
+        Files.writeString(storageFile, unsupportedDocument);
+
+        assertThrows(SessionPersistenceException.class, () -> new JsonSessionRepository(storageFile));
+
+        assertEquals(unsupportedDocument, Files.readString(storageFile),
+                "A rejected storage document must not be overwritten or deleted");
+    }
+
+    @Test
+    void shouldRestoreInMemoryStateWhenSaveFailsBecauseParentPathIsBlocked() throws Exception {
+        Path blockingFile = temporaryDirectory.resolve("not-a-directory");
+        Files.writeString(blockingFile, "This file prevents creation of a child directory.");
+        JsonSessionRepository repository = new JsonSessionRepository(blockingFile.resolve("sessions.json"));
+        ChatSession session = ChatSession.create(
+                RunMode.CHAT,
+                Path.of("workspace"),
+                ModelSettings.defaultsFor(ModelProvider.OLLAMA));
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> repository.save(session));
+
+        assertTrue(exception.getMessage().contains("Failed to save session storage"),
+                "Save failure must report the storage file: " + exception.getMessage());
+        assertTrue(repository.findById(session.id()).isEmpty(),
+                "A failed disk write must not leave the repository's in-memory state ahead of disk");
+        assertFalse(Files.exists(blockingFile.resolve("sessions.json")));
+    }
+
+    private void assertFieldRejected(
+            ObjectMapper mapper,
+            Path storageFile,
+            String originalContent,
+            Consumer<ObjectNode> mutation) throws Exception {
+        ObjectNode root = (ObjectNode) mapper.readTree(originalContent);
+        mutation.accept(root);
+        Files.writeString(storageFile, mapper.writeValueAsString(root));
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class,
+                () -> new JsonSessionRepository(storageFile));
+
+        assertTrue(exception.getMessage().contains(storageFile.toString()),
+                "Diagnostic message must name the storage file: " + exception.getMessage());
+        assertNotNull(exception.getCause(), "Original field-conversion cause must be preserved");
+    }
+
+    private static ChatSession sessionWithApprovedPlan() {
+        ModelSettings modelSettings = ModelSettings.defaultsFor(ModelProvider.OLLAMA);
+        AgentPlan plan = new AgentPlan(
+                List.of(new AgentPlan.Step(1, "Update the service and run focused tests")),
+                List.of("src/main/java/demo/Service.java")
+        );
+        SessionPlanState approvedPlan = SessionPlanState.draft(
+                "Update the service",
+                plan,
+                "The service implementation and its tests were inspected.",
+                List.of("read_file", "search_in_files")
+        ).approve();
+        return ChatSession.create(RunMode.AGENT, Path.of("workspace"), modelSettings)
+                .withTitle("Audit session")
+                .appendMessage(ChatMessage.user("Please update the service"))
+                .withPlanState(approvedPlan);
+    }
+
+    private static ObjectNode firstSession(JsonNode root) {
+        return (ObjectNode) root.get("sessions").get(0);
+    }
+
+    private static ObjectNode nested(ObjectNode parent, String field) {
+        return (ObjectNode) parent.get(field);
     }
 }
