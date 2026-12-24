@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -112,7 +113,7 @@ public final class ConsoleApplication {
         boolean shouldContinue = true;
         while (shouldContinue) {
             ChatSession session = activeSession();
-            output.print("harness[" + session.mode() + "]> ");
+            output.print("[" + LocalDateTime.now() + "] " + "harness[" + session.mode() + "]> ");
             output.flush();
 
             Optional<String> nextLine = readLine();
@@ -290,7 +291,7 @@ public final class ConsoleApplication {
         int associatedTaskCount = messageService.getTasksForSession(sessionId).size();
         output.printf("Permanently delete session %s (%s) and %d associated task report(s)?%n",
                 sessionToDelete.id(), sessionToDelete.title(), associatedTaskCount);
-        output.println("Type DELETE on a separate line to confirm; any other input cancels.");
+        output.println("[" + LocalDateTime.now() +"] " + "Type DELETE on a separate line to confirm; any other input cancels.");
         output.flush();
 
         String confirmation = readLine().orElse("").trim();
@@ -325,7 +326,7 @@ public final class ConsoleApplication {
                     preview.orphanedTaskCount());
         }
         output.printf("The active session %s and its complete history will be kept.%n", activeSessionId);
-        output.println("Type DELETE ALL on a separate line to confirm; any other input cancels.");
+        output.println("[" + LocalDateTime.now() +"] " + "Type DELETE ALL on a separate line to confirm; any other input cancels.");
         output.flush();
 
         String confirmation = readLine().orElse("").trim();

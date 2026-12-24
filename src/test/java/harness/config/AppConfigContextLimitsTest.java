@@ -14,8 +14,8 @@ class AppConfigContextLimitsTest {
     void shouldUseSafeDefaultContextLimits() {
         AppConfig config = AppConfig.fromEnvironment(Map.of(), Path.of("workspace"));
 
-        assertEquals(100_000, config.maxRequestContextChars());
-        assertEquals(12_000, config.maxToolResultChars());
+        assertEquals(110_000, config.maxRequestContextChars());
+        assertEquals(15_000, config.maxToolResultChars());
     }
 
     @Test

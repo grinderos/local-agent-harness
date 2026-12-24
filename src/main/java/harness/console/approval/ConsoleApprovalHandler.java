@@ -7,6 +7,7 @@ import harness.console.ConsoleInput;
 
 import java.io.PrintStream;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.Scanner;
 
@@ -52,11 +53,11 @@ public final class ConsoleApprovalHandler implements ApprovalHandler {
 
         output.println();
         output.println("========================================");
-        output.println("APPROVAL REQUIRED: " + request.type());
+        output.println("[" + LocalDateTime.now() + "] " + "APPROVAL REQUIRED: " + request.type());
         output.println(request.summary());
         request.details().forEach((key, value) -> output.println(key + ": " + value));
         output.println("========================================");
-        output.print("Type " + request.type().confirmationToken() + " to approve; anything else cancels: ");
+        output.print("[" + LocalDateTime.now() +"] " + "Type " + request.type().confirmationToken() + " to approve; anything else cancels: ");
         output.flush();
 
         final ConsoleInput.ReadResult result;

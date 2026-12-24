@@ -7,6 +7,7 @@ import harness.application.event.ApplicationEventPublisher;
 import harness.application.event.TaskStateChangedEvent;
 
 import java.io.PrintStream;
+import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -32,7 +33,7 @@ public final class ConsoleEventPublisher implements ApplicationEventPublisher, A
         Objects.requireNonNull(event, "Application event must not be null");
         if (event instanceof TaskStateChangedEvent taskEvent) {
             String shortTaskId = taskEvent.taskId().toString().substring(0, 8);
-            output.printf("[task %s] %s — %s%n",
+            output.printf("[" + LocalDateTime.now() +"] " + "[task %s] %s — %s%n",
                     shortTaskId, taskEvent.newState(), taskEvent.message());
             output.flush();
         }
@@ -43,7 +44,7 @@ public final class ConsoleEventPublisher implements ApplicationEventPublisher, A
     public void onEvent(AgentExecutionEvent event) {
         Objects.requireNonNull(event, "Agent execution event must not be null");
         if (event.type() == AgentExecutionEvent.Type.TOOL_COMPLETED) {
-            output.printf("[agent %d/%d] %s — %s — %s%n",
+            output.printf("[" + LocalDateTime.now() + "] " + "[agent %d/%d] %s — %s — %s%n",
                     event.iteration(), event.maxIterations(), event.toolName(),
                     event.summary(), summarizeOutcome(event));
             if (showDetails) {

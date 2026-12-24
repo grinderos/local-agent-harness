@@ -22,11 +22,11 @@ public record AppConfig(
         Path dataDirectory
 ) {
 
-    public static final int DEFAULT_MAX_REQUEST_CONTEXT_CHARS = 100_000;
-    public static final int DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
-    public static final int DEFAULT_MAX_TASK_DURATION_SECONDS = 1_800;
+    public static final int DEFAULT_MAX_REQUEST_CONTEXT_CHARS = 110_000;
+    public static final int DEFAULT_MAX_TOOL_RESULT_CHARS = 15_000;
+    public static final int DEFAULT_MAX_TASK_DURATION_SECONDS = 3_600;
     public static final int DEFAULT_MAX_TASK_TOOL_CALLS = 500;
-    public static final int DEFAULT_MAX_IDENTICAL_TOOL_CALLS = 2;
+    public static final int DEFAULT_MAX_IDENTICAL_TOOL_CALLS = 3;
     public static final String API_KEY_ENV = "HARNESS_API_KEY_ENV";
     public static final String WORKSPACE_KEY_ENV = "HARNESS_WORKSPACE";
     public static final String DATA_DIRECTORY_ENV = "HARNESS_DATA_DIR";

@@ -13,9 +13,9 @@ class AppConfigTaskBudgetTest {
     @Test
     void shouldUseTaskBudgetDefaultsAndReadEnvironmentOverrides() {
         AppConfig defaults = AppConfig.fromEnvironment(Map.of(), Path.of("workspace"));
-        assertEquals(1_800, defaults.maxTaskDurationSeconds());
+        assertEquals(3_600, defaults.maxTaskDurationSeconds());
         assertEquals(500, defaults.maxTaskToolCalls());
-        assertEquals(2, defaults.maxIdenticalToolCalls());
+        assertEquals(3, defaults.maxIdenticalToolCalls());
 
         AppConfig configured = AppConfig.fromEnvironment(Map.of(
                 "HARNESS_MAX_TASK_DURATION_SECONDS", "600",
