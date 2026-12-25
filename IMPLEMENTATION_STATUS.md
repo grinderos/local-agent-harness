@@ -1,8 +1,8 @@
 # Local Agent Harness — журнал реализации
 
-- **Последнее обновление:** 2026-12-24
+- **Последнее обновление:** 2026-12-26
 - **Рабочая ветка:** `feature/persistence-storage-audit`
-- **Состояние ветки:** изменения Stage 7.4.1 закоммичены; коммит `81720e027c3506714e16711bb653d03b666344b3` опубликован в ветке `feature/persistence-storage-audit`; изменения ещё не слиты в `main`
+- **Состояние ветки:** изменения Задач A и B Stage 7.4.1 закоммичаны и опубликованы пользователем в ветке `feature/persistence-storage-audit` (Задача A — коммит `81720e027c3506714e16711bb653d03b666344b3`); в рабочем дереве находятся только изменения настоящей сессии — два bulk-deletion rollback-теста и правки документации — незакоммиченные (commit/push выполняет пользователь); в `main` не слито
 **Последний известный HEAD `main`:** `d600fad7ffee20718186a5985abc3c947a2eada6` (merge PR #17)  
 **Версия проекта в `pom.xml`:** `1.9.4`  
 **Java release:** `25`  
@@ -14,19 +14,19 @@
 
 **Gate 6: PASSED**  
 **Stage 7.1–7.3: PASS**  
-**Stage 7.4.1 (storage audit): PASS — аудит чтения/валидации/записи JSON-хранилищ выполнен; подтверждённых дефектов не найдено, добавлены адресные тесты.**
+**Stage 7.4.1 (storage audit): PASS — аудит чтения/валидации (Задача A) и записи/rollback (Задача B) JSON-хранилищ выполнен; подтверждённых production-дефектов не найдено, добавлены адресные тесты.**
 **Stage 7.4 (policy): PLANNED — требуется согласовать и реализовать оставшуюся политику backup/retention/data safety; backup/retention вне области 7.4.1.**
 
 Gate 6 — готовность Core и Console к контролируемой разработке Harness локальной моделью — пройден. Пользователь подтвердил полный Maven suite на Java 25 и ручные end-to-end сценарии.
 
-Последний запущенный Maven suite на рабочей ветке (Stage 7.4.1, `mvn clean test`):
+Последний запущенный Maven suite на рабочей ветке (Stage 7.4.1, повторная верификация 2026-12-26, `mvn clean test`):
 
 ```text
-Tests run: 487, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 495, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Эти 487 тестов включают JSON persistence, restart recovery, удаление одной сессии, массовое удаление сессий, orphan task records и адресные тесты аудита хранения 7.4.1 (повреждённые и невалидные хранилища, невалидные доменные поля, сохранение файла при ошибке загрузки). Дополнительно пользователь вручную подтвердил сценарии restart recovery и удаления сессий, включая `/delete all`.
+Эти 495 теста включают JSON persistence, restart recovery, удаление одной сессии, массовое удаление сессий, orphan task records и адресные тесты аудита хранения 7.4.1 (повреждённые и невалидные хранилища, невалидные доменные поля, сохранение файла при ошибке загрузки; write/rollback-тесты Задачи B — отсутствие *.tmp-остатков, rollback save и удаления при сбое atomic replace, сохранение последнего успешного snapshot и ordering; bulk-deletion rollback-тесты повторной верификации — отказ хранилища при `deleteAllExcept`/`deleteAllExceptSession`, восстановление состояния и ordering). Дополнительно пользователь вручную подтвердил сценарии restart recovery и удаления сессий, включая `/delete all`.
 
 Gate 6 означает готовность к **контролируемой** разработке локальной моделью, а не автономное право менять архитектуру, безопасность, Git или удалённый репозиторий. Архитектуру, безопасность, публичные контракты и крупные изменения продолжает проверять человек.
 
@@ -67,6 +67,8 @@ Gate 6 означает готовность к **контролируемой**
 | Stage 7.3 — restart recovery and single-session deletion | 443 tests, 0 failures, 0 errors, 1 skipped |
 | Stage 7.3 extension — bulk deletion (`/delete all`) | **449 tests, 0 failures, 0 errors, 1 skipped** |
 | Stage 7.4.1 — storage audit (адресные тесты чтения/валидации) | **487 tests, 0 failures, 0 errors, 1 skipped** |
+| Stage 7.4.1 — storage audit, Задача B (write/rollback-тесты) | **493 tests, 0 failures, 0 errors, 1 skipped** |
+| Stage 7.4.1 — повторная верификация, bulk-deletion rollback-тесты | **495 tests, 0 failures, 0 errors, 1 skipped** |
 
 Отдельно после ручных сценариев Gate 6 выполнялся `mvn clean test` тестового fixture-проекта: `1 test, 0 failures, 0 errors, 0 skipped`, `BUILD SUCCESS`. Это проверка fixture, а не suite самого Harness.
 
@@ -148,7 +150,7 @@ Gate 6 означает готовность к **контролируемой**
 
 ## 8. Stage 7 — Persistence и восстановление сессий
 
-**Общий статус: IN PROGRESS — подэтапы 7.1, 7.2 и 7.3 приняты; Stage 7.4.1 storage audit выполнен; Stage 7.4 (policy) предстоит.**
+**Общий статус: IN PROGRESS — подэтапы 7.1, 7.2 и 7.3 приняты; Stage 7.4.1 storage audit выполнен (Задача A — чтение/валидация; Задача B — запись/rollback); Stage 7.4 (policy) предстоит.**
 
 Цель: сохранять пользовательскую работу между запусками приложения: историю сообщений, планы, задачи и фактические результаты выполнения.
 
@@ -230,6 +232,10 @@ Console REPL не печатает предыдущий transcript при ста
 
 Подтверждённые без изменений существующие гарантии: round-trip полных snapshot-ов, удаление сессии и задач, bulk deletion, restart recovery, миграция tasks v1 → v2, атомарная замена файла через временный файл с `ATOMIC_MOVE` и fallback, откат in-memory state и save ordering при сбое записи, синхронизация методов в пределах экземпляра, запуск `TaskRecoveryService` в `Main` после создания обоих репозиториев.
 
+**Задача B — аудит записи и rollback (выполнено, 2026-12-25).** Write-путь `JsonSessionRepository` и `JsonTaskRepository` проверен построчно и подтверждён детерминированными тестами на `@TempDir`: временный файл создаётся в том же каталоге, что и целевой; сериализация выполняется полностью в temp-файл до замены целевого; `ATOMIC_MOVE` с `REPLACE_EXISTING`, fallback на обычный `REPLACE_EXISTING` только при `AtomicMoveNotSupportedException`; прочие IOException обёртываются в `SessionPersistenceException`/`TaskPersistenceException` с путём файла и исходной причиной и не замалчиваются; `finally` удаляет temp-файл (ошибка очистки логируется как WARNING и не маскирует основную ошибку); `save()`, `deleteById()` и `deleteBySessionId()` восстанавливают in-memory state, `saveOrder` и `nextSaveOrder` при сбое записи; persistence-документы покрывают все компоненты `ChatSession`, `SessionPlanState`, `TaskSnapshot` и `TaskExecutionReport` — молчаливых потерь полей нет. Production-дефектов не найдено; production-код не изменялся. Добавлены 6 адресных тестов (по 3 на репозиторий) без зависимостей от прав ОС, race conditions и моков `Files.move`; детерминированная инжекция ошибки — подмена целевого файла каталогом после первого успешного save. Покрыто: отсутствие `*.tmp`-остатков после успешного save; rollback существующей сессии/задачи при провале atomic replace (прежнее состояние восстановлено, последний успешный snapshot не изменён, целевой путь не уничтожен, последующие save работают); rollback удаления (записи и ordering восстановлены; удаление работает после восстановления пути). Полный suite: 493 tests, 0 failures, 0 errors, 1 skipped; изменения закоммичаны и опубликованы пользователем в ветке `feature/persistence-storage-audit`.
+
+**Повторная верификация (2026-12-26).** Чек-лист Задачи B (write/rollback) сверен с кодом текущего HEAD повторно: подтверждённых production-дефектов не найдено, production-код не менялся. Добавлены два детерминированных bulk-deletion теста с инъекцией отказа через подмену целевого JSON-пути директорией (без моков `Files.move` и без зависимости от прав ОС): `deleteAllExcept` в `JsonSessionRepositoryTest` и `deleteAllExceptSession` в `JsonTaskRepositoryTest`. Оба проверяют: исключение проброшено (не проглочено), in-memory состояние и ordering восстановлены к последнему успешно записанному snapshot, целевой путь не уничтожен, `*.tmp`-остатков нет, а после восстановления пути удаление снова работает и результат виден после рестарта. Полный suite: 495 tests, 0 failures, 0 errors, 1 skipped; `pom.xml` (версия 1.9.4), зависимости и Java release 25 не менялись; commit/push/merge не выполнялись.
+
 Зафиксированные ограничения (код сознательно не менялся):
 
 1. `Files.notExists` возвращает true и когда атрибуты файла нечитаемы из-за прав ОС; такой файл трактуется как отсутствующий. Платформозависимо; тесты, зависящие от прав ОС, не добавляются.
@@ -237,6 +243,8 @@ Console REPL не печатает предыдущий transcript при ста
 3. Чтение `tasks.json` v1 выполняется в формате текущего `TaskDocument`; историческая форма v1 из более старых версий приложения не может быть доказана из репозитория (migration-тест понижает версию файла текущего формата).
 4. `sessions.json` и `tasks.json` — два независимых файла без общей транзакции; orphan task records обнаруживаются `TaskRecoveryService` при старте и удаляются только явным `/delete all`.
 5. Формат рассчитан на один процесс приложения; это не multi-process database.
+6. Fallback-перенос при `AtomicMoveNotSupportedException` не юнит-тестируется без мока `Files.move` (создание файловой абстракции ради мока запрещено заданием); гарантия подтверждена только code review: catch ограничен строго этим исключением, прочие IOException не замалчиваются и оборачиваются в persistence-исключение с cause.
+7. Восстановление при сбое bulk-удаления выполняется default-методами `SessionRepository`/`TaskRepository` через повторный `save()`, который переназначает `saveOrder`: содержимое согласовано с последним успешно записанным состоянием (подтверждено новыми тестами и сервисными тестами), но метаданные ordering зависят от реализации default-методов, а не от storage-слоя.
 
 #### 8.5.2. Оставшаяся политика Stage 7.4 (PLANNED)
 

@@ -329,6 +329,144 @@ class JsonSessionRepositoryTest {
         assertFalse(Files.exists(blockingFile.resolve("sessions.json")));
     }
 
+    @Test
+    void shouldRemoveTemporaryFileAfterSuccessfulSave() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        JsonSessionRepository repository = new JsonSessionRepository(storageFile);
+        repository.save(session(UUID.randomUUID(), "Session", Instant.parse("2026-12-20T10:00:00Z")));
+
+        assertNoTemporaryFiles();
+        assertEquals(1, new ObjectMapper().readTree(Files.readString(storageFile))
+                .path("schemaVersion").intValue());
+    }
+
+    @Test
+    void shouldRollBackSaveAndPreservePreviousSnapshotWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        Path backupFile = temporaryDirectory.resolve("sessions.json.bak");
+        JsonSessionRepository repository = new JsonSessionRepository(storageFile);
+        Instant timestamp = Instant.parse("2026-12-20T10:00:00Z");
+        ChatSession saved = session(UUID.randomUUID(), "Original session", timestamp);
+        repository.save(saved);
+        String successfulSnapshot = Files.readString(storageFile);
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+        ChatSession renamed = session(saved.id(), "Renamed session", timestamp.plusSeconds(60));
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class, () -> repository.save(renamed));
+
+        assertTrue(exception.getMessage().contains("Failed to save session storage"), exception.getMessage());
+        assertTrue(exception.getMessage().contains(storageFile.toString()), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(saved, repository.findById(saved.id()).orElseThrow(),
+                "A failed save must restore the previous session snapshot");
+        assertEquals(successfulSnapshot, Files.readString(backupFile),
+                "The last successful snapshot must not be modified by a failed write");
+        assertTrue(Files.isDirectory(storageFile),
+                "The failed atomic replace must not destroy the target path");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        repository.save(session(UUID.randomUUID(), "Later session", timestamp.plusSeconds(120)));
+
+        JsonSessionRepository restarted = new JsonSessionRepository(storageFile);
+        assertEquals(2, restarted.findAll().size(),
+                "Subsequent saves must work after the storage path was repaired");
+    }
+
+    @Test
+    void shouldRollBackDeleteAndKeepOrderingWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        Path backupFile = temporaryDirectory.resolve("sessions.json.bak");
+        JsonSessionRepository repository = new JsonSessionRepository(storageFile);
+        Instant timestamp = Instant.parse("2026-12-20T10:00:00Z");
+        ChatSession first = session(UUID.randomUUID(), "First session", timestamp);
+        ChatSession second = session(UUID.randomUUID(), "Second session", timestamp);
+        repository.save(first);
+        repository.save(second);
+        assertEquals(List.of(second.id(), first.id()), ids(repository.findAll()));
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class, () -> repository.deleteById(first.id()));
+
+        assertTrue(exception.getMessage().contains("Failed to save session storage"), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(List.of(second.id(), first.id()), ids(repository.findAll()),
+                "A failed delete must restore both the session and its save order");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        assertTrue(repository.deleteById(second.id()));
+        assertEquals(List.of(first.id()), ids(repository.findAll()));
+
+        JsonSessionRepository restarted = new JsonSessionRepository(storageFile);
+        assertEquals(List.of(first.id()), ids(restarted.findAll()));
+    }
+
+    @Test
+    void shouldRollBackBulkDeletionAndKeepOrderingWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("sessions.json");
+        Path backupFile = temporaryDirectory.resolve("sessions.json.bak");
+        JsonSessionRepository repository = new JsonSessionRepository(storageFile);
+        Instant timestamp = Instant.parse("2026-12-20T10:00:00Z");
+        ChatSession first = session(UUID.randomUUID(), "First session", timestamp);
+        ChatSession second = session(UUID.randomUUID(), "Second session", timestamp);
+        repository.save(first);
+        repository.save(second);
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+
+        SessionPersistenceException exception = assertThrows(
+                SessionPersistenceException.class, () -> repository.deleteAllExcept(first.id()));
+
+        assertTrue(exception.getMessage().contains("Failed to save session storage"), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(List.of(second.id(), first.id()), ids(repository.findAll()),
+                "A failed bulk deletion must restore every removed session with its save order");
+        assertTrue(Files.isDirectory(storageFile), "The failed atomic replace must not destroy the target path");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        assertEquals(List.of(second.id()), ids(repository.deleteAllExcept(first.id())),
+                "Bulk deletion must work again after the storage path was repaired");
+
+        JsonSessionRepository restarted = new JsonSessionRepository(storageFile);
+        assertEquals(List.of(first.id()), ids(restarted.findAll()));
+    }
+
+    private static ChatSession session(UUID id, String title, Instant timestamp) {
+        return new ChatSession(
+                id,
+                title,
+                RunMode.CHAT,
+                Path.of("workspace"),
+                ModelSettings.defaultsFor(ModelProvider.OLLAMA),
+                List.of(),
+                timestamp,
+                timestamp
+        );
+    }
+
+    private static List<UUID> ids(List<ChatSession> sessions) {
+        return sessions.stream().map(ChatSession::id).toList();
+    }
+
+    private void assertNoTemporaryFiles() throws Exception {
+        try (var files = Files.list(temporaryDirectory)) {
+            assertTrue(files.noneMatch(path -> path.getFileName().toString().endsWith(".tmp")),
+                    "No temporary storage file may remain in the data directory");
+        }
+    }
+
     private void assertFieldRejected(
             ObjectMapper mapper,
             Path storageFile,

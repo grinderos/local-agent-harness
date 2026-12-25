@@ -278,6 +278,138 @@ class JsonTaskRepositoryTest {
                 "A rejected storage document must not be overwritten or deleted");
     }
 
+    @Test
+    void shouldRemoveTemporaryFileAfterSuccessfulSave() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        JsonTaskRepository repository = new JsonTaskRepository(storageFile);
+        repository.save(inProgressTask(UUID.randomUUID(), UUID.randomUUID(), "Inspect the service", CREATED_AT));
+
+        assertNoTemporaryFiles();
+        assertEquals(JsonTaskRepository.CURRENT_SCHEMA_VERSION,
+                new ObjectMapper().readTree(read(storageFile)).path("schemaVersion").intValue());
+    }
+
+    @Test
+    void shouldRollBackSaveAndPreservePreviousSnapshotWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        Path backupFile = temporaryDirectory.resolve("tasks.json.bak");
+        JsonTaskRepository repository = new JsonTaskRepository(storageFile);
+        UUID sessionId = UUID.randomUUID();
+        TaskSnapshot saved = inProgressTask(UUID.randomUUID(), sessionId, "Inspect the service", CREATED_AT);
+        repository.save(saved);
+        String successfulSnapshot = read(storageFile);
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+        TaskSnapshot updated = saved.withResponse("The service was updated.");
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class, () -> repository.save(updated));
+
+        assertTrue(exception.getMessage().contains("Failed to save task storage"), exception.getMessage());
+        assertTrue(exception.getMessage().contains(storageFile.toString()), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(saved, repository.findById(saved.id()).orElseThrow(),
+                "A failed save must restore the previous task snapshot");
+        assertEquals(successfulSnapshot, Files.readString(backupFile),
+                "The last successful snapshot must not be modified by a failed write");
+        assertTrue(Files.isDirectory(storageFile),
+                "The failed atomic replace must not destroy the target path");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        repository.save(inProgressTask(UUID.randomUUID(), sessionId, "Add a task", CREATED_AT.plusSeconds(30)));
+
+        JsonTaskRepository restarted = new JsonTaskRepository(storageFile);
+        assertEquals(2, restarted.findAll().size(),
+                "Subsequent saves must work after the storage path was repaired");
+    }
+
+    @Test
+    void shouldRollBackSessionTaskDeletionAndKeepOrderingWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        Path backupFile = temporaryDirectory.resolve("tasks.json.bak");
+        JsonTaskRepository repository = new JsonTaskRepository(storageFile);
+        UUID sessionId = UUID.randomUUID();
+        TaskSnapshot first = inProgressTask(UUID.randomUUID(), sessionId, "First request", CREATED_AT);
+        TaskSnapshot second = inProgressTask(UUID.randomUUID(), sessionId, "Second request", CREATED_AT.plusSeconds(1));
+        repository.save(first);
+        repository.save(second);
+        assertEquals(List.of(second.id(), first.id()), ids(repository.findBySessionId(sessionId)));
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class, () -> repository.deleteBySessionId(sessionId));
+
+        assertTrue(exception.getMessage().contains("Failed to save task storage"), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(List.of(second.id(), first.id()), ids(repository.findBySessionId(sessionId)),
+                "A failed deletion must restore task records and their save order");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        List<TaskSnapshot> removed = repository.deleteBySessionId(sessionId);
+        assertEquals(2, removed.size());
+        assertTrue(removed.stream().anyMatch(task -> task.id().equals(first.id())));
+        assertTrue(removed.stream().anyMatch(task -> task.id().equals(second.id())));
+        assertTrue(repository.findBySessionId(sessionId).isEmpty());
+
+        JsonTaskRepository restarted = new JsonTaskRepository(storageFile);
+        assertTrue(restarted.findBySessionId(sessionId).isEmpty());
+    }
+
+    private static List<UUID> ids(List<TaskSnapshot> tasks) {
+        return tasks.stream().map(TaskSnapshot::id).toList();
+    }
+
+    @Test
+    void shouldRollBackBulkDeletionAndKeepOrderingWhenAtomicReplaceFails() throws Exception {
+        Path storageFile = temporaryDirectory.resolve("tasks.json");
+        Path backupFile = temporaryDirectory.resolve("tasks.json.bak");
+        JsonTaskRepository repository = new JsonTaskRepository(storageFile);
+        UUID retainedSessionId = UUID.randomUUID();
+        UUID otherSessionId = UUID.randomUUID();
+        TaskSnapshot retained = inProgressTask(UUID.randomUUID(), retainedSessionId, "Retained task", CREATED_AT);
+        TaskSnapshot removable = inProgressTask(UUID.randomUUID(), otherSessionId, "Removable task", CREATED_AT);
+        repository.save(retained);
+        repository.save(removable);
+
+        Files.move(storageFile, backupFile);
+        Files.createDirectory(storageFile);
+
+        TaskPersistenceException exception = assertThrows(
+                TaskPersistenceException.class, () -> repository.deleteAllExceptSession(retainedSessionId));
+
+        assertTrue(exception.getMessage().contains("Failed to save task storage"), exception.getMessage());
+        assertNotNull(exception.getCause(), "File-system cause must be preserved");
+        assertEquals(List.of(removable.id(), retained.id()),
+                repository.findAll().stream().map(TaskSnapshot::id).toList(),
+                "A failed bulk deletion must restore every removed task with its save order");
+        assertTrue(Files.isDirectory(storageFile), "The failed atomic replace must not destroy the target path");
+        assertNoTemporaryFiles();
+
+        Files.delete(storageFile);
+        Files.move(backupFile, storageFile);
+        List<TaskSnapshot> removed = repository.deleteAllExceptSession(retainedSessionId);
+        assertEquals(List.of(removable.id()), removed.stream().map(TaskSnapshot::id).toList(),
+                "Bulk deletion must work again after the storage path was repaired");
+
+        JsonTaskRepository restarted = new JsonTaskRepository(storageFile);
+        assertEquals(List.of(retained.id()),
+                restarted.findAll().stream().map(TaskSnapshot::id).toList());
+    }
+
+    private void assertNoTemporaryFiles() throws Exception {
+        try (var files = Files.list(temporaryDirectory)) {
+            assertTrue(files.noneMatch(path -> path.getFileName().toString().endsWith(".tmp")),
+                    "No temporary storage file may remain in the data directory");
+        }
+    }
+
     private void assertFieldRejected(
             ObjectMapper mapper,
             Path storageFile,
