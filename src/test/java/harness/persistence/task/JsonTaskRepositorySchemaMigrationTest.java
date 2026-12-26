@@ -51,4 +51,34 @@ class JsonTaskRepositorySchemaMigrationTest {
         assertEquals(interrupted, restartedRepository.findById(interrupted.id()).orElseThrow(),
                 "The new INTERRUPTED enum values must round-trip in schema version two");
     }
+
+    @Test
+    void shouldNotRewriteLegacyTaskFileUntilFirstRealSave() throws Exception {
+        Path storage = temporaryDirectory.resolve("tasks.json");
+        TaskSnapshot original = TaskSnapshot.create(
+                UUID.randomUUID(), RunMode.PLAN, "Task stored with schema version one");
+
+        JsonTaskRepository initialRepository = new JsonTaskRepository(storage);
+        initialRepository.save(original);
+
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode legacyDocument = (ObjectNode) mapper.readTree(Files.readString(storage));
+        legacyDocument.put("schemaVersion", JsonTaskRepository.LEGACY_SCHEMA_VERSION);
+        String legacyContent = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(legacyDocument);
+        Files.writeString(storage, legacyContent);
+
+        JsonTaskRepository readingRepository = new JsonTaskRepository(storage);
+        assertEquals(original, readingRepository.findById(original.id()).orElseThrow(),
+                "A schema version one task snapshot must remain readable");
+        assertEquals(legacyContent, Files.readString(storage),
+                "Constructing the repository over a schema version one file must not rewrite it");
+        assertEquals(JsonTaskRepository.LEGACY_SCHEMA_VERSION,
+                mapper.readTree(Files.readString(storage)).path("schemaVersion").intValue(),
+                "The stored schema version must remain one until a real save happens");
+
+        readingRepository.save(original.withResponse("First save after reading a legacy file"));
+        assertEquals(JsonTaskRepository.CURRENT_SCHEMA_VERSION,
+                mapper.readTree(Files.readString(storage)).path("schemaVersion").intValue(),
+                "The first real save after reading a legacy file must persist the current schema version two");
+    }
 }

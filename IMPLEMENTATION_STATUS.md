@@ -2,7 +2,7 @@
 
 - **Последнее обновление:** 2026-12-26
 - **Рабочая ветка:** `feature/persistence-storage-audit`
-- **Состояние ветки:** изменения Задач A и B Stage 7.4.1 закоммичаны и опубликованы пользователем в ветке `feature/persistence-storage-audit` (Задача A — коммит `81720e027c3506714e16711bb653d03b666344b3`); в рабочем дереве находятся только изменения настоящей сессии — два bulk-deletion rollback-теста и правки документации — незакоммиченные (commit/push выполняет пользователь); в `main` не слито
+- **Состояние ветки:** изменения Задач A и B Stage 7.4.1 закоммичаны и опубликованы пользователем в ветке `feature/persistence-storage-audit` (Задача A — коммит `81720e027c3506714e16711bb653d03b666344b3`); bulk-deletion rollback-тесты повторной верификации также закоммичаны; в рабочем дереве находятся только изменения настоящей сессии — тест Задачи C (schema compatibility) и правки документации — незакоммиченные (commit/push выполняет пользователь); в `main` не слито
 **Последний известный HEAD `main`:** `d600fad7ffee20718186a5985abc3c947a2eada6` (merge PR #17)  
 **Версия проекта в `pom.xml`:** `1.9.4`  
 **Java release:** `25`  
@@ -14,19 +14,19 @@
 
 **Gate 6: PASSED**  
 **Stage 7.1–7.3: PASS**  
-**Stage 7.4.1 (storage audit): PASS — аудит чтения/валидации (Задача A) и записи/rollback (Задача B) JSON-хранилищ выполнен; подтверждённых production-дефектов не найдено, добавлены адресные тесты.**
+**Stage 7.4.1 (storage audit): PASS — аудит чтения/валидации (Задача A), записи/rollback (Задача B) и schema compatibility (Задача C) JSON-хранилищ выполнен; подтверждённых production-дефектов не найдено, добавлены адресные тесты; зафиксирована односторонность миграции `tasks.json` v1 → v2 (downgrade-совместимость не гарантируется).**
 **Stage 7.4 (policy): PLANNED — требуется согласовать и реализовать оставшуюся политику backup/retention/data safety; backup/retention вне области 7.4.1.**
 
 Gate 6 — готовность Core и Console к контролируемой разработке Harness локальной моделью — пройден. Пользователь подтвердил полный Maven suite на Java 25 и ручные end-to-end сценарии.
 
-Последний запущенный Maven suite на рабочей ветке (Stage 7.4.1, повторная верификация 2026-12-26, `mvn clean test`):
+Последний запущенный Maven suite на рабочей ветке (Stage 7.4.1, Задача C schema compatibility, 2026-12-26, `mvn clean test`):
 
 ```text
-Tests run: 495, Failures: 0, Errors: 0, Skipped: 1
+Tests run: 496, Failures: 0, Errors: 0, Skipped: 1
 BUILD SUCCESS
 ```
 
-Эти 495 теста включают JSON persistence, restart recovery, удаление одной сессии, массовое удаление сессий, orphan task records и адресные тесты аудита хранения 7.4.1 (повреждённые и невалидные хранилища, невалидные доменные поля, сохранение файла при ошибке загрузки; write/rollback-тесты Задачи B — отсутствие *.tmp-остатков, rollback save и удаления при сбое atomic replace, сохранение последнего успешного snapshot и ordering; bulk-deletion rollback-тесты повторной верификации — отказ хранилища при `deleteAllExcept`/`deleteAllExceptSession`, восстановление состояния и ordering). Дополнительно пользователь вручную подтвердил сценарии restart recovery и удаления сессий, включая `/delete all`.
+Эти 496 теста включают JSON persistence, restart recovery, удаление одной сессии, массовое удаление сессий, orphan task records и адресные тесты аудита хранения 7.4.1 (повреждённые и невалидные хранилища, невалидные доменные поля, сохранение файла при ошибке загрузки; write/rollback-тесты Задачи B — отсутствие *.tmp-остатков, rollback save и удаления при сбое atomic replace, сохранение последнего успешного snapshot и ordering; bulk-deletion rollback-тесты повторной верификации — отказ хранилища при `deleteAllExcept`/`deleteAllExceptSession`, восстановление состояния и ordering; schema migration-тесты Задачи C — round-trip v1 → v2, round-trip enum `INTERRUPTED` и отсутствие перезаписи v1-файла до первого реального save). Дополнительно пользователь вручную подтвердил сценарии restart recovery и удаления сессий, включая `/delete all`.
 
 Gate 6 означает готовность к **контролируемой** разработке локальной моделью, а не автономное право менять архитектуру, безопасность, Git или удалённый репозиторий. Архитектуру, безопасность, публичные контракты и крупные изменения продолжает проверять человек.
 
@@ -69,6 +69,7 @@ Gate 6 означает готовность к **контролируемой**
 | Stage 7.4.1 — storage audit (адресные тесты чтения/валидации) | **487 tests, 0 failures, 0 errors, 1 skipped** |
 | Stage 7.4.1 — storage audit, Задача B (write/rollback-тесты) | **493 tests, 0 failures, 0 errors, 1 skipped** |
 | Stage 7.4.1 — повторная верификация, bulk-deletion rollback-тесты | **495 tests, 0 failures, 0 errors, 1 skipped** |
+| Stage 7.4.1 — storage audit, Задача C (schema compatibility) | **496 tests, 0 failures, 0 errors, 1 skipped** |
 
 Отдельно после ручных сценариев Gate 6 выполнялся `mvn clean test` тестового fixture-проекта: `1 test, 0 failures, 0 errors, 0 skipped`, `BUILD SUCCESS`. Это проверка fixture, а не suite самого Harness.
 
@@ -245,6 +246,8 @@ Console REPL не печатает предыдущий transcript при ста
 5. Формат рассчитан на один процесс приложения; это не multi-process database.
 6. Fallback-перенос при `AtomicMoveNotSupportedException` не юнит-тестируется без мока `Files.move` (создание файловой абстракции ради мока запрещено заданием); гарантия подтверждена только code review: catch ограничен строго этим исключением, прочие IOException не замалчиваются и оборачиваются в persistence-исключение с cause.
 7. Восстановление при сбое bulk-удаления выполняется default-методами `SessionRepository`/`TaskRepository` через повторный `save()`, который переназначает `saveOrder`: содержимое согласовано с последним успешно записанным состоянием (подтверждено новыми тестами и сервисными тестами), но метаданные ordering зависят от реализации default-методов, а не от storage-слоя.
+
+8. Обновление формата `tasks.json` из schema v1 в schema v2 является односторонним. После того как новая версия приложения запишет файл в schema v2, старые версии не гарантированно совместимы с таким файлом: v2 содержит значения `INTERRUPTED` (`TaskState` и `CompletionReason`) и текущую структуру документа, которые старые версии не могут распознать. Обратная миграция v2 → v1 не поддерживается; downgrade-совместимость намеренно не обещается. Чтение v1 не переписывает файл — schema v2 записывается только при первом реальном `save` (подтверждено `JsonTaskRepositorySchemaMigrationTest`). Schema version не увеличивалась, поскольку структура persisted JSON фактически не менялась.
 
 #### 8.5.2. Оставшаяся политика Stage 7.4 (PLANNED)
 
