@@ -3,7 +3,7 @@
 **Версия документа:** 2.1  
 **Последнее пересмотрение:** 2026-12-26  
 **Текущая контрольная точка:** Gate 6 — PASSED  
-**Текущий этап:** Stage 7 — Persistence и восстановление сессий — IN PROGRESS (7.1–7.3 PASS; 7.4.1 storage audit PASS (включая Задачу C schema compatibility); 7.4 policy PLANNED)
+**Текущий этап:** Stage 7 — Persistence и восстановление сессий — IN PROGRESS (7.1–7.3 PASS; 7.4.1 storage audit PASS (включая Задачи C и D); 7.4.2 policy PLANNED; 7.4.3 encryption/redaction BACKLOG)
 
 Документ является единственным актуальным планом развития проекта. Исторические решения, технические уточнения и выполненные изменения, ранее записанные в отдельных addendum-файлах, сведены сюда и в `IMPLEMENTATION_STATUS.md`.
 
@@ -278,6 +278,16 @@ Gate 6 означает готовность к **контролируемой**
 **Задача C — schema compatibility (выполнено, 2026-12-26).** Подтверждено тестами и документацией: `sessions.json` читается и записывается как schema v1; `tasks.json` читает schema v1 и v2, а следующий реальный `save` после чтения v1 записывает schema v2 — само чтение v1 файл не переписывает; enum-значения `INTERRUPTED` (`TaskState.INTERRUPTED`, `CompletionReason.INTERRUPTED`) корректно round-trip-ятся в schema v2; неизвестные schema versions отвергаются без перезаписи исходных данных (тесты: `JsonSessionRepositoryTest`, `JsonTaskRepositoryTest`, `JsonTaskRepositorySchemaMigrationTest`). Обновление формата `tasks.json` из v1 в v2 является односторонним: после того как новая версия приложения запишет schema v2, старые версии не гарантированно совместимы с таким файлом. Downgrade-совместимость не гарантируется и не обещается; обратная миграция v2 → v1 не поддерживается. Schema version не увеличивалась — структура persisted JSON фактически не менялась. Полный `mvn clean test` после изменений Задачи C: 496 tests, 0 failures, 0 errors, 1 skipped, BUILD SUCCESS (Java 25, 2026-12-26); `pom.xml` (версия 1.9.4), зависимости и Git history не менялись, commit/push/merge не выполнялись.
 
 Вне области 7.4.1 (остаётся за политикой Stage 7.4): резервные копии, retention, encryption-at-rest. Зафиксированные ограничения: `Files.notExists` при нечитаемых атрибутах ОС трактует файл как отсутствующий (тесты, зависящие от прав ОС, не добавляются); сообщение "storage file is empty" для JSON `null` root неточно по формулировке, но ошибка явная; чтение `tasks.json` v1 опирается на текущую форму документа; два файла не образуют общую транзакцию (orphan records обнаруживает `TaskRecoveryService`, очистка — явный `/delete all`).
+
+#### Stage 7.4.2 — Оставшаяся политика backup/retention/диагностики — PLANNED
+
+Элементы 2 и 4 политики Stage 7.4 из `IMPLEMENTATION_STATUS.md` (резервные копии и retention), а также диагностика повреждённых файлов. Критерии приёмки утверждаются до разработки; до этого этап не начат.
+
+#### Stage 7.4.3 — Encryption-at-rest и redaction чувствительных данных — BACKLOG
+
+JSON-хранилища (`sessions.json`, `tasks.json`) хранятся в открытом текстовом виде; значения API keys не сохраняются (только имя переменной окружения). Blanket redaction произвольного текста и encryption-at-rest не входят в текущий этап и отложены до отдельного согласования.
+
+**Итог Stage 7.4.1 — Storage audit: PASS.** Задача D зафиксировала результаты аудита в `STORAGE_AUDIT.md` в корне проекта; подтверждённых production-дефектов не найдено, production-код не изменялся; полный suite — 496 tests, 0 failures, 0 errors, 1 skipped.
 
 ### Stage 8 — Desktop UI на JavaFX
 
